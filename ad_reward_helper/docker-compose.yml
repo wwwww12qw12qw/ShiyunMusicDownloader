@@ -1,0 +1,15 @@
+services:
+  music-listen:
+    build: .
+    image: music-listen:local
+    container_name: music-listen
+    init: true
+    ports:
+      # 只绑本机回环，浏览器在本机打开 http://127.0.0.1:8787 即可
+      - "127.0.0.1:8787:8787"
+    volumes:
+      # 登录态 + xeapi 令牌都在这里，删容器不删这个目录就不用重新扫码
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+    restart: unless-stopped

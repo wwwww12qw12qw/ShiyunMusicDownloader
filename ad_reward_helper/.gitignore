@@ -1,0 +1,10 @@
+# 依赖
+node_modules/
+netease-api/node_modules/
+
+# 运行期数据：登录 cookie、二维码、xeapi 令牌、领取记录（含账号登录态，绝不提交）
+data/
+
+# 打包产物（>100MB，超过 GitHub 单文件上限）
+dist/
+*.log

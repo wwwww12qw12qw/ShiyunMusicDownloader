@@ -1,0 +1,109 @@
+# 网易云音乐下载器 · 独立桌面版
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows-0078D6.svg)](#环境要求)
+
+一个不依赖浏览器扩展、不注入网页的 Windows 网易云音乐桌面下载器。支持搜索、歌曲 ID、歌曲 / 歌单 / 专辑 / 歌手链接，批量下载原始 MP3 / FLAC，写入标签、封面、歌词，并带一个「看广告免费听」时长领取助手。
+
+> 定位：把**自动领免费听时长 + 试听片段拦截 + 独立桌面下载器**做成一体化。仅用于个人学习、技术交流与正常试听备份，请遵守平台规则；本项目与网易云音乐官方无关。
+
+## 功能
+
+- **搜索 / 解析**：歌名、歌手、专辑名、纯数字歌曲 ID，或歌曲 / 歌单 / 专辑 / 歌手网页链接。
+- **音质档位**：标准 128k、较高 192k、极高 320k、无损 FLAC、Hi-Res、高清环绕声、沉浸环绕声、杜比全景声、超清母带、臻音全景声。实际返回档位由账号权益与歌曲音源决定，日志会如实写明。
+- **完整下载**：拿到的是 CDN 原始音频流，写入临时 `.part`，校验大小与文件头后落盘为 `歌手 - 歌名.ext`；不二次压缩音频，不覆盖已有同名文件。
+- **标签 / 封面 / 歌词**：MP3 写 ID3v2，FLAC 写 Vorbis Comment + Picture，M4A 写 iTunes 标签；封面大于 640×640 会等比压缩；双语歌词按时间戳堆叠为原文一行、译文一行（同一时间戳），同时嵌入标签并保存同名 `.lrc`。
+- **登录**：手机扫码登录或粘贴 Cookie；Cookie 只存本机 `%APPDATA%\NeteaseDesktopDownloader\config.json`，不进仓库、不打印。
+- **下载队列**：单线程队列，实时状态 / 进度条 / 日志；设置即时保存。
+- **🎁 领免费听时长**：点一次完成一次激励广告停留并领取账号的免费听权益，到账后可下载 VIP 歌曲的**完整标准音质 MP3（当前实测 128 kbps）**。
+- **试听片段拦截**：无权益时接口对纯 VIP 歌只返回 `freeTrialInfo={start:0,end:30}` 的 30 秒片段；下载器会报错并停止，绝不把它保存成「完整歌曲」。
+
+## 环境要求
+
+- Windows 10 / 11
+- Python 3.10+，Python 依赖见 `requirements.txt`
+- Node.js 18+（仅「免费听时长」按钮需要；助手依赖由 pnpm 安装）
+- pnpm（仅首次安装助手依赖用）
+
+## 快速开始
+
+```powershell
+git clone https://github.com/wwwww12qw12qw/NeteaseDesktopDownloader.git
+cd NeteaseDesktopDownloader
+
+# 1) Python 依赖
+python -m pip install -r requirements.txt
+
+# 2) 首次安装免费听助手依赖（已装可跳过）
+cd ad_reward_helper\netease-api
+pnpm install --frozen-lockfile --prod --ignore-scripts
+cd ..\..
+
+# 3) 启动
+python app.py
+```
+
+也可以双击 `启动网易云下载器.cmd`（自动检查 / 安装 Python 依赖并启动 GUI）。仓库不包含 `node_modules`、运行数据或任何账号登录态。
+
+1. 右上角「扫码登录」用手机网易云扫码，或「导入 Cookie」。
+2. 搜索 / 粘贴链接，选中歌曲，点「下载选中」或「下载全部」。
+3. 下 VIP 歌前先点「🎁 领免费听 30 分钟」，等几秒看日志到账，再下载。
+4. 默认保存目录为 `C:\Users\<你>\Music\网易云下载\`，可在界面修改或点「打开目录」。
+
+## 广告免费听 → 下载 VIP 完整歌：实测与边界
+
+原理不是破解加密流，而是利用官方给账号的临时播放权益：
+
+1. 激励广告要求点击后停留约 6 秒，助手完成停留并请求 `/api/ad/listening/rights/gain`，服务端给账号增加 `rightsRemainingTime`。
+2. 权益生效期间，同一账号请求播放地址接口，纯 VIP 歌不再带 `freeTrialInfo`，返回完整标准音质 MP3。
+3. 下载器只是保存账号当前有权播放的直链，所以无需改选路或解密，就能下到完整歌。到期后又只返回 30 秒试听，被下载器拦截。
+
+实测（感谢 [Hareovo/netease-music-free-listen](https://github.com/Hareovo/netease-music-free-listen) 提供的协议实现）：
+
+- 领取前，《孤勇者》请求 Hi-Res 只返回 128 kbps、约 480 KB、30 秒试听，响应带 `freeTrialInfo={start:0,end:30}`。
+- 领取后同一首歌返回 128 kbps、约 4.1 MB、256 秒完整 MP3；实际下载成片经 mutagen 检查为 **256.03 秒、128000 bps、约 4.0 MB**，标签与歌词正常。
+- 请求无损 / Hi-Res 仍会回落标准音质；**广告权益不等于会员**，不给无损、不给更高码率、不给数字专辑 / 付费单曲的特殊权限，每日领取有上限，时长到期即失效。
+- 按钮每次只领一条广告奖励；实际到账分钟数由服务端按当日档位决定（实测首次 +30、随后 +26）。点一次等约 6 秒是协议要求的停留时间，助手通过接口复现流程，不是播放真实广告视频。
+- 权益领取依赖第三方接口，网易随时可能调整；失败时界面会显示助手返回的原因，不影响普通下载。
+
+## 项目结构
+
+```text
+NeteaseDesktopDownloader/
+├─ 启动网易云下载器.cmd       双击入口（检查 Python 依赖 → pythonw 启动）
+├─ app.py                    Tkinter 界面、下载队列、扫码 / Cookie、免费听按钮
+├─ ad_rewards.py             调用内置助手领广告时长，不落盘 / 不打印 Cookie
+├─ netease_api.py            搜索 / 详情 / 歌单 / 播放与下载直链 / 歌词 / 登录 / 链接解析
+├─ downloader.py             单曲流程：解析 → 流式下载 → 校验 → 试听拦截 → 标签落盘
+├─ lyrics.py                 原文 + 翻译 / 罗马音按时间戳合并成双语堆叠 LRC
+├─ tagging.py                MP3 / FLAC / M4A 标签与封面
+├─ ad_reward_helper/         内置的免费听时长助手（第三方 MIT 源码副本，见 THIRD_PARTY_NOTICES.md）
+├─ requirements.txt          Python 依赖
+├─ LICENSE                   本项目 MIT
+├─ THIRD_PARTY_NOTICES.md    第三方组件声明
+└─ README.md
+```
+
+### 关于 ad_reward_helper
+
+`ad_reward_helper/` 来自开源项目 [Hareovo/netease-music-free-listen](https://github.com/Hareovo/netease-music-free-listen)，保留其 MIT LICENSE 及 `netease-api` 上游 LICENSE。`ad_rewards.py` 仅把当前登录 Cookie 通过子进程环境变量传给助手，不写入助手目录、不写日志；助手运行时产生的 `data/`、`node_modules/` 已被 `.gitignore` 排除。助手内置的登录 / 网页 / 打包文件是上游源码的一部分，本项目 GUI 只调用其 `free --times 1`。
+
+如只想要纯下载，不装 Node / 助手依赖也可以正常使用其余全部功能。
+
+## 音质、权限与已知限制
+
+- 匿名可下大部分免费歌；免费曲请求高音质可能实际得到标准 / 极高档，下载器按实际 `level` 写入标签并显示。
+- VIP / 付费曲实际可下载音质取决于账号权益和歌曲音源；请求无损只返回 320k 或 128k 时日志会如实提示，不会伪装。
+- 纯音乐或网易云未上传歌词的歌不会生成 `.lrc`；外文歌有中文翻译或罗马音时输出双语堆叠行（`[时间]原文` 下一行 `[时间]译文`），这种格式适合 PotPlayer 等支持双行字幕的播放器；网易云客户端对同时间戳重复行只显示第一条，这是客户端解析限制。
+- 极少数歌曲可能受地区、版权下架、数字专辑、付费单曲限制，接口不返回可用流；这不是下载器能绕过的。
+- 本项目仅支持 Windows（Tkinter + `.cmd` 启动脚本 + 助手协议为 Windows 环境验证）；音质实测环境为 Windows、Python 3.12、Node 26。
+
+## 参考与致谢
+
+接口路线与标签思路参考了 Cinvin/myuserscripts、Suxiaoqinx/Netease_url、codezjx/netease-cloud-music-dl、landno/nmdown 等开源项目的公开实现；本项目为独立 Python 实现，未打包任何油猴脚本、音源或音乐文件。
+
+广告时长领取直接基于 [Hareovo/netease-music-free-listen](https://github.com/Hareovo/netease-music-free-listen)；另感谢早期公开探索「免费听权益放行 VIP 播放」思路的项目，如 [XX-Trader/cloudmusic-free-listen-simulator](https://github.com/XX-Trader/cloudmusic-free-listen-simulator)。完整许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 免责声明
+
+本项目只用于个人学习、研究及对**自己账号有权播放的内容**做本地试听备份，不提供任何音源、不破解会员状态。广告免费听权益由第三方助手按其接口流程领取，是否可用、能领多少、持续多久均由网易服务端决定。下载文件的版权归原权利人所有，请勿传播或商业使用。使用本项目产生的账号、版权或其他风险由使用者自行承担。

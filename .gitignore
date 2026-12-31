@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.part
+
+# 本机运行数据 / 登录态（绝对不要提交）
+cookie.txt
+.env
+config.json
+*.cookie
+*.log
+ad_reward_helper/data/
+
+# 第三方助手依赖按需安装，不进仓库
+node_modules/
+ad_reward_helper/netease-api/node_modules/
+
+# 下载产物与测试临时文件
+*.mp3
+*.flac
+*.m4a
+*.lrc
+*.part
+dist/
+build/

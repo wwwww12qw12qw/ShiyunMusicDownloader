@@ -1,0 +1,8 @@
+# 构建上下文瘦身：这些都不进镜像（镜像里会重新 pnpm install）
+netease-api/node_modules
+.git
+data
+dist
+client
+*.md
+*.log

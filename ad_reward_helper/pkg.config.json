@@ -1,0 +1,14 @@
+{
+  "name": "netease-music-free-listen",
+  "version": "1.0.0",
+  "pkg": {
+    "scripts": [],
+    "assets": [
+      "netease-api/data/china_ip_ranges.txt",
+      "netease-api/util/config.json"
+    ],
+    "targets": ["node24-win-x64"],
+    "outputPath": "dist",
+    "compress": "GZip"
+  }
+}
