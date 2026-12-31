@@ -8,7 +8,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-python -c "import requests, mutagen, PIL, qrcode, cryptography" >nul 2>nul
+python -c "import requests, mutagen, PIL, qrcode, cryptography, qqmusic_api" >nul 2>nul
 if errorlevel 1 (
   echo First run: installing dependencies, please wait...
   python -m pip install -r requirements.txt

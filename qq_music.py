@@ -5,6 +5,7 @@
 匿名状态实测可完整下载 QQ 音乐允许免费完整播放的歌曲（标准 128kbps MP3）；
 VIP / 数字专辑等需要登录权益的曲目，服务端不会向匿名会话下发 vkey，本模块会明确报错。
 """
+import asyncio
 import html
 import os
 import re
@@ -14,6 +15,13 @@ import requests
 
 from tagging import detect_audio_format, embed_metadata
 from lyrics import merge_bilingual_lyrics
+
+# QQ 音乐登录 / 凭证续期 / 带账号权益的 vkey 使用 QQMusicApi（GPL-3.0-or-later）。
+# 因此本项目整体也以 GPL-3.0-or-later 发布；详见根目录 LICENSE 与 THIRD_PARTY_NOTICES.md。
+from qqmusic_api import Client as QQApiClient, Platform as QQApiPlatform, Credential as QQCredential
+from qqmusic_api.modules.login import QRLoginType as QQLoginType
+from qqmusic_api.models.login import QRCodeLoginEvents as QQRCodeEvents
+from qqmusic_api.modules.song import SongFileInfo as QQSongFileInfo, SongFileType as QQSongFileType
 
 
 class QQMusicError(RuntimeError):
@@ -46,13 +54,78 @@ def parse_qq_input(text):
     return ("keyword", t)
 
 
+# QQMusicApi 的文件档位枚举
+_PACKAGE_FILE_TYPES = {
+    "M500": QQSongFileType.MP3_128,
+    "M800": QQSongFileType.MP3_320,
+    "F000": QQSongFileType.FLAC,
+}
+
+
+def create_qq_login_qr():
+    """申请 QQ 音乐登录二维码，返回 qqmusic_api 的 QR 数据对象（含 PNG 字节）。"""
+    async def run():
+        c = QQApiClient(platform=QQApiPlatform.WEB)
+        try:
+            return await c.login.get_qrcode(QQLoginType.QQ)
+        finally:
+            try:
+                await c.close()
+            except Exception:
+                pass
+    return asyncio.run(run())
+
+
+def check_qq_login_qr(qr):
+    """轮询 QQ 登录二维码。返回 (事件名, 可持久化的 credential 字典或 None)。"""
+    async def run():
+        c = QQApiClient(platform=QQApiPlatform.WEB)
+        try:
+            res = await c.login.check_qrcode(qr)
+            cred_dict = None
+            if res.credential is not None:
+                cred_dict = res.credential.model_dump(mode="json")
+            return res.event.name, cred_dict
+        finally:
+            try:
+                await c.close()
+            except Exception:
+                pass
+    return asyncio.run(run())
+
+
 class QQMusicClient:
-    def __init__(self, cookie=""):
+    def __init__(self, cookie="", credential=None):
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": UA, "Referer": REFERER})
         if cookie:
             self.session.headers.update({"Cookie": cookie})
         self._cache = {}
+        self.credential = None
+        self.set_credential(credential)
+
+    def set_credential(self, credential):
+        """credential 可以是 QQMusicApi Credential 实例、model_dump 后的字典或 None。"""
+        self.credential = None
+        if credential is None:
+            return
+        try:
+            if isinstance(credential, QQCredential):
+                self.credential = credential
+            elif isinstance(credential, dict):
+                self.credential = QQCredential.model_validate(credential)
+        except Exception:
+            self.credential = None
+
+    @property
+    def logged_in(self):
+        return self.credential is not None
+
+    def account_tag(self):
+        if not self.credential:
+            return ""
+        mid = str(getattr(self.credential, "musicid", "") or "")
+        return ("尾号 " + mid[-4:]) if len(mid) >= 4 else "已登录"
 
     # ------------------------------------------------------------------ 数据规整
     @staticmethod
@@ -170,7 +243,40 @@ class QQMusicClient:
             return None
 
     # ------------------------------------------------------------------ 取流
+    def _vkey_via_account(self, mid, prefix):
+        """带登录凭证取流：请求由 QQMusicApi 签名，权限由登录账号的会员/免费听权益决定。"""
+        file_type = _PACKAGE_FILE_TYPES[prefix]
+
+        async def run():
+            c = QQApiClient(credential=self.credential, platform=QQApiPlatform.WEB)
+            try:
+                res = await c.song.get_song_urls([QQSongFileInfo(mid=mid)], file_type=file_type)
+                if not res.data or not res.data[0].purl:
+                    return None
+                purl = res.data[0].purl
+                if purl.startswith("http"):
+                    return purl
+                dispatch = await c.song.get_cdn_dispatch()
+                sips = list(dispatch.sip or [])
+                base = sips[0] if sips else "http://aqqmusic.tc.qq.com/"
+                return base + purl
+            finally:
+                try:
+                    await c.close()
+                except Exception:
+                    pass
+
+        try:
+            return asyncio.run(run())
+        except Exception as e:
+            name = e.__class__.__name__
+            if any(k in name for k in ("Credential", "Login", "Auth")):
+                raise QQMusicError("QQ 音乐登录已失效，请在右上角重新点「QQ扫码登录」。")
+            raise QQMusicError("QQ 音乐账号取流失败：%s" % (str(e) or name))
+
     def _vkey_once(self, mid, prefix):
+        if self.credential is not None:
+            return self._vkey_via_account(mid, prefix)
         ext = ".flac" if prefix == "F000" else ".mp3"
         filename = prefix + mid + mid + ext
         payload = {
@@ -213,6 +319,10 @@ class QQMusicClient:
             if url:
                 lv, typ, br = _PREFIX_INFO[prefix]
                 return {"url": url, "type": typ, "level": lv, "br": br, "size": 0, "source": "qq"}
+        if self.logged_in:
+            raise QQMusicError(
+                "QQ 音乐账号没有返回这首歌的完整播放地址：当前登录的 QQ 账号没有相应播放权益（需要绿钻会员，"
+                "或在手机 QQ 音乐领取的免费听权益），也可能受版权、地区限制。")
         raise QQMusicError(
             "QQ 音乐没有返回可用的完整播放地址：这首歌需要 QQ 音乐会员/付费专辑权益，"
             "或受版权、地区限制。当前 QQ 音乐来源为匿名访问，仅支持可免费完整播放的歌曲（标准 128k MP3）。")

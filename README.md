@@ -1,8 +1,8 @@
 # 拾云音乐下载器 · 独立桌面版
 
-> **拾云（Shiyun）** —— 从两片音乐云里挑歌收藏。网易云音乐 + QQ 音乐双源 Windows 桌面下载器，MIT 开源。
+> **拾云（Shiyun）** —— 从两片音乐云里挑歌收藏。网易云音乐 + QQ 音乐双源 Windows 桌面下载器，GPL-3.0-or-later 开源。
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D6.svg)](#环境要求)
 
 一个不依赖浏览器扩展、不注入网页的 Windows 桌面音乐下载器：**网易云音乐 + QQ 音乐**双曲库。支持搜索、歌曲 ID / 链接、批量下载原始音频，写入标签、封面、歌词；网易云侧还带一个「看广告免费听」时长领取助手。界面按当前曲库切换强调色：网易云为红色、QQ 音乐为绿色，顶部品牌和账户区明确区分「网易云账号」与匿名 QQ 曲库。
@@ -16,11 +16,11 @@
 - **音质档位**：标准 128k、较高 192k、极高 320k、无损 FLAC、Hi-Res、高清环绕声、沉浸环绕声、杜比全景声、超清母带、臻音全景声。实际返回档位由账号权益与歌曲音源决定，日志会如实写明。
 - **完整下载**：拿到的是 CDN 原始音频流，写入临时 `.part`，校验大小与文件头后落盘为 `歌手 - 歌名.ext`；不二次压缩音频，不覆盖已有同名文件。
 - **标签 / 封面 / 歌词**：MP3 写 ID3v2，FLAC 写 Vorbis Comment + Picture，M4A 写 iTunes 标签；封面大于 640×640 会等比压缩；双语歌词按时间戳堆叠为原文一行、译文一行（同一时间戳），同时嵌入标签并保存同名 `.lrc`。
-- **登录**：手机扫码登录或粘贴 Cookie（网易云账号）；Cookie 只存本机 `%APPDATA%\NeteaseDesktopDownloader\config.json`，不进仓库、不打印。改名前的配置目录沿用，老用户升级不丢登录和设置。
+- **双账号独立登录**：右上角两行账号区，网易云和 QQ 音乐分开登录、分开保存、分开退出，互不覆盖。网易云支持手机扫码或粘贴 Cookie；QQ 音乐支持手机 QQ 扫码登录并保存 `qq_credential`。两者都只存本机 `%APPDATA%\NeteaseDesktopDownloader\config.json`，不进仓库、不打印。改名前的配置目录沿用，老用户升级不丢登录和设置。
 - **下载队列**：单线程队列，实时状态 / 进度条 / 日志；设置即时保存。
 - **🎁 领免费听时长**：点一次完成一次激励广告停留并领取账号的免费听权益，到账后可下载 VIP 歌曲的**完整标准音质 MP3（当前实测 128 kbps）**。
 - **试听片段拦截**：无权益时接口对纯 VIP 歌只返回 `freeTrialInfo={start:0,end:30}` 的 30 秒片段；下载器会报错并停止，绝不把它保存成「完整歌曲」。
-- **QQ 音乐匿名下载**：独立实现 QQ 音乐公开 Web 接口（搜索、歌曲详情、vkey、歌词、封面），不依赖 GPL 的 `qqmusic-api-python`；匿名可下允许免费完整播放的歌曲，标准 128 kbps MP3，并写入标题 / 歌手 / 专辑 / 封面 / 歌词与 `QQMUSIC_URL` 来源标签。仅标「会员/付费」的 QQ 曲目匿名不可下，会明确报权益限制。
+- **QQ 音乐两种取流**：匿名走公开 Web 接口，可下允许免费完整播放的歌曲，标准 128 kbps MP3。登录 QQ 音乐后通过 `qqmusic-api-python` 的带凭证签名取流，按当前 QQ 账号的绿钻会员 / 已到账的免费听权益返回实际可用档位（匿名无权益的曲目会明确报权益限制）。QQ 曲目同样写入标题 / 歌手 / 专辑 / 封面 / 歌词与 `QQMUSIC_URL` 来源标签。
 
 ## 环境要求
 
@@ -73,10 +73,10 @@ python app.py
 ## QQ 音乐来源：实测与边界
 
 - 搜索接口 `c.y.qq.com/soso/fcgi-bin/client_search_cp` 无需登录，可返回 songmid、标题、歌手、专辑、时长、封面与 `pay.pay_play` 付费标记。
-- 下载走 QQ 音乐官方 vkey 协议：按档位请求 `M500`（128k MP3）/ `M800`（320k MP3）/ `F000`（FLAC），拿到 `purl` 后拼 CDN 地址流式下载。匿名会话实测 320k / 无损拿不到，会回落到标准档；实际档位会如实写进日志。
+- 下载走 QQ 音乐官方 vkey 协议：按档位请求 `M500`（128k MP3）/ `M800`（320k MP3）/ `F000`（FLAC），拿到 `purl` 后拼 CDN 地址流式下载。匿名会话实测 320k / 无损拿不到，会回落到标准档；实际档位会如实写进日志。登录后改用 `QQMusicApi.song.get_song_urls` 的凭证签名请求，同样按 F000 → M800 → M500 顺序测实际可得的最高档。
 - 端到端实测歌曲《起风了》买辣椒也用券（songmid `003hKob536i6FA`）：匿名请求无损最终得到 **标准 128 kbps MP3、5,257,560 字节、325.87 秒**；ID3 有 TIT2 / TPE1 / TALB / APIC 封面 / USLT 歌词 / `TXXX:QQMUSIC_URL`，同名 `.lrc` 正常生成。
 - 对照：周杰伦《晴天》等 QQ 会员 / 付费曲目，匿名请求 M500 / M800 / F000 均拿不到 `purl`，下载器明确提示「需要 QQ 音乐会员/付费专辑权益」并停止，不会保存空文件或试听片。
-- **当前边界**：QQ 音乐来源为匿名访问，只支持可免费完整播放的歌曲，固定回落标准 128k MP3；不提供 QQ 登录、会员高音质 / 无损、数字专辑代购或绕过付费。
+- **当前边界**：QQ 音乐匿名只支持可免费完整播放的歌曲，标准 128k MP3；QQ 扫码登录与凭证保存已接入，但登录后的高音质 / 会员曲取流依赖你自己的 QQ 账号权益，开发环境没有可扫码的 QQ 账号，因此带凭证的实际档位需你用自己账号验证。QQ 音乐 App 里的「看广告免费听」活动主要在手机端 / 广告联盟完成，本工具目前**没有**自动完成 QQ 广告任务或领取 QQ 免费听时长的按钮；如果同一 QQ 账号已在手机端领到权益，可登录本工具尝试按该账号权益取流，不保证所有曲目 / 档位可用。不提供数字专辑代购或绕过付费。
 
 ## 项目结构
 
@@ -92,7 +92,7 @@ ShiyunMusicDownloader/
 ├─ tagging.py                MP3 / FLAC / M4A 标签与封面
 ├─ ad_reward_helper/         内置的免费听时长助手（第三方 MIT 源码副本，见 THIRD_PARTY_NOTICES.md）
 ├─ requirements.txt          Python 依赖
-├─ LICENSE                   本项目 MIT
+├─ LICENSE                   本项目 GPL-3.0-or-later（因使用 GPL 的 QQMusicApi）
 ├─ THIRD_PARTY_NOTICES.md    第三方组件声明
 └─ README.md
 ```

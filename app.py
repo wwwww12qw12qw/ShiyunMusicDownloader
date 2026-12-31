@@ -3,6 +3,7 @@
 拾云音乐下载器 · 独立桌面版（网易云音乐 + QQ 音乐）
 运行：python app.py         或双击「启动拾云下载器.cmd」
 """
+import io
 import os
 import queue
 import re
@@ -22,7 +23,8 @@ from netease_api import (NeteaseClient, NeteaseError, QUALITY_OPTIONS, LEVEL_DES
                          parse_music_input)
 from downloader import download_song, _fmt_size
 from ad_rewards import claim_free_listen, AdRewardError
-from qq_music import QQMusicClient, QQMusicError, parse_qq_input, download_qq_song
+from qq_music import (QQMusicClient, QQMusicError, parse_qq_input, download_qq_song,
+                      create_qq_login_qr, check_qq_login_qr)
 
 APP_NAME = "拾云音乐下载器"
 APP_TITLE = APP_NAME + " · 独立桌面版"
@@ -59,7 +61,8 @@ class App:
         cfg = load_config()
         self.cookie = cfg.get("cookie", "") or ""
         self.client = NeteaseClient(self.cookie)
-        self.qq = QQMusicClient(os.environ.get("QQMUSIC_COOKIE", "") or cfg.get("qq_cookie", "") or "")
+        self.qq = QQMusicClient(os.environ.get("QQMUSIC_COOKIE", "") or cfg.get("qq_cookie", "") or "",
+                                credential=cfg.get("qq_credential"))
         self._saved_settings = cfg
 
         self.songs = {}          # iid -> song dict
@@ -74,6 +77,10 @@ class App:
         self.qr_photo = None
         self.qr_unikey = None
         self.qr_polling = False
+        self.qq_qr_win = None
+        self.qq_qr_photo = None
+        self.qq_qr_obj = None
+        self.qq_qr_polling = False
         self.reward_running = False
         self._closing = False
 
@@ -158,23 +165,42 @@ class App:
                  bg=CARD, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(1, 0))
 
         hright = tk.Frame(head, bg=CARD)
-        hright.pack(side="right", padx=16, pady=12)
+        hright.pack(side="right", padx=16, pady=9)
+        # 网易云账号（第一行）
+        nerow = tk.Frame(hright, bg=CARD)
+        nerow.pack(anchor="e")
         self.account_var = tk.StringVar(value="网易云账号：检测中…")
-        account_chip = tk.Frame(hright, bg=BRAND_SOFT)
-        account_chip.pack(side="left", padx=(0, 12))
-        self.account_lbl = tk.Label(account_chip, textvariable=self.account_var, bg=BRAND_SOFT,
-                                    fg="#2848A8", font=(FONT, 9), padx=11, pady=6)
+        account_chip = tk.Frame(nerow, bg="#FFECEE")
+        account_chip.pack(side="left", padx=(0, 8))
+        self.account_lbl = tk.Label(account_chip, textvariable=self.account_var, bg="#FFECEE",
+                                    fg="#A92A33", font=(FONT, 9), padx=10, pady=4)
         self.account_lbl.pack()
-        tk.Button(hright, text="扫码登录", command=self.open_qr_login, bg="#1D2E50", fg="#FFFFFF",
+        tk.Button(nerow, text="网易云扫码", command=self.open_qr_login, bg="#1D2E50", fg="#FFFFFF",
                   activebackground="#2D4678", activeforeground="#FFFFFF", font=(FONT, 9, "bold"),
-                  relief="flat", bd=0, highlightthickness=0, padx=14, pady=7, cursor="hand2").pack(side="left", padx=(0, 6))
-        tk.Button(hright, text="导入 Cookie", command=self.open_cookie_dialog, bg="#EAF1FA", fg="#314867",
+                  relief="flat", bd=0, highlightthickness=0, padx=10, pady=4, cursor="hand2").pack(side="left", padx=(0, 5))
+        tk.Button(nerow, text="导入 Cookie", command=self.open_cookie_dialog, bg="#EAF1FA", fg="#314867",
                   activebackground="#DCE8F7", activeforeground=INK, font=(FONT, 9), relief="flat", bd=0,
-                  highlightthickness=0, padx=12, pady=7, cursor="hand2").pack(side="left", padx=(0, 6))
-        self.logout_btn = tk.Button(hright, text="退出", command=self.logout, bg="#F3F6FA", fg="#586B85",
+                  highlightthickness=0, padx=9, pady=4, cursor="hand2").pack(side="left", padx=(0, 5))
+        self.logout_btn = tk.Button(nerow, text="退出网易云", command=self.logout, bg="#F3F6FA", fg="#586B85",
                                     activebackground="#E6EDF6", activeforeground=INK, font=(FONT, 9), relief="flat", bd=0,
-                                    highlightthickness=0, padx=10, pady=7, cursor="hand2")
+                                    highlightthickness=0, padx=9, pady=4, cursor="hand2")
         self.logout_btn.pack(side="left")
+        # QQ 音乐账号（独立第二行，和网易云登录态互不覆盖）
+        qqrow = tk.Frame(hright, bg=CARD)
+        qqrow.pack(anchor="e", pady=(6, 0))
+        self.qq_account_var = tk.StringVar(value="QQ 音乐 · 未登录（匿名 128k）")
+        self.qq_account_lbl = tk.Label(qqrow, textvariable=self.qq_account_var, bg="#E6FAF1", fg="#086C4C",
+                                       font=(FONT, 9), padx=10, pady=4)
+        self.qq_account_lbl.pack(side="left", padx=(0, 8))
+        self.qq_login_btn = tk.Button(qqrow, text="QQ 扫码登录", command=self.open_qq_qr_login, bg="#0D9F6E",
+                                      fg="#FFFFFF", activebackground="#0A825A", activeforeground="#FFFFFF",
+                                      font=(FONT, 9, "bold"), relief="flat", bd=0, highlightthickness=0,
+                                      padx=10, pady=4, cursor="hand2")
+        self.qq_login_btn.pack(side="left", padx=(0, 5))
+        self.qq_logout_btn = tk.Button(qqrow, text="退出 QQ", command=self.logout_qq, bg="#F3F6FA", fg="#586B85",
+                                       activebackground="#E6EDF6", activeforeground=INK, font=(FONT, 9), relief="flat",
+                                       bd=0, highlightthickness=0, padx=9, pady=4, cursor="hand2")
+        self.qq_logout_btn.pack(side="left")
 
         # ===== 搜索区：来源色块切换 + 大输入框 =====
         search = tk.Frame(outer, bg=CARD, highlightbackground=LINE, highlightthickness=1)
@@ -333,8 +359,9 @@ class App:
                                 font=(FONT, 9), wrap="word", state="disabled", padx=12, pady=7,
                                 insertbackground=INK, highlightthickness=0, selectbackground="#DCE8FA")
         self.log_text.pack(fill="x", padx=1, pady=(0, 1))
+        self._refresh_qq_account_ui()
         self._apply_source_theme()
-        self._log("欢迎使用拾云音乐下载器。上方可切换网易云音乐 / QQ 音乐曲库；右侧登录的是网易云账号，免费听时长只作用于网易云。")
+        self._log("欢迎使用拾云音乐下载器。上方可切换网易云 / QQ 音乐曲库；右上角两个平台账号独立登录、互不影响。")
 
     # ------------------------------------------------------------------ 外观 / 曲库切换
     def _tiny_btn(self, parent, text, command):
@@ -388,9 +415,13 @@ class App:
         self.query_btn.configure(bg=accent, activebackground=hover, activeforeground="#FFFFFF")
         self.dl_selected_btn.configure(bg=accent, activebackground=hover, activeforeground="#FFFFFF")
         self.source_state_lbl.configure(bg=pale, fg=chip)
-        self.source_state_var.set("当前 · QQ 音乐（匿名）" if key == "qq" else "当前 · 网易云音乐")
+        self.source_state_var.set(("当前 · QQ 音乐（已登录）" if self.qq.logged_in else "当前 · QQ 音乐（匿名）")
+                                  if key == "qq" else "当前 · 网易云音乐")
         if key == "qq":
-            self.search_hint_var.set("支持歌曲名 / 歌手 / 专辑搜索，或粘贴 QQ 音乐歌曲链接、songmid　·　匿名当前仅可下可免费完整播放的歌曲（标准 128k）")
+            if self.qq.logged_in:
+                self.search_hint_var.set("支持歌曲名 / 歌手 / 专辑搜索，或粘贴 QQ 音乐歌曲链接、songmid　·　已登录 QQ 音乐：按账号权益取流（绿钻或已领取的免费听权益）")
+            else:
+                self.search_hint_var.set("支持歌曲名 / 歌手 / 专辑搜索，或粘贴 QQ 音乐歌曲链接、songmid　·　匿名仅可下可免费完整播放的歌曲（标准 128k）")
         else:
             self.search_hint_var.set("支持歌曲名 / 歌手 / 专辑，或网易云歌曲、歌单、专辑、歌手链接与歌曲 ID　·　VIP / 无损由账号权益决定")
         self.query_entry.configure(highlightcolor=accent)
@@ -517,7 +548,7 @@ class App:
     def logout(self):
         if not self.cookie:
             return
-        if not messagebox.askyesno("退出登录", "要清除本机保存的网易云登录 Cookie 吗？"):
+        if not messagebox.askyesno("退出网易云", "要清除本机保存的网易云登录 Cookie 吗？\nQQ 音乐登录态独立保存，不受影响。"):
             return
         self.cookie = ""
         self.client.set_cookie("")
@@ -525,7 +556,113 @@ class App:
         cfg.pop("cookie", None)
         save_config(cfg)
         self.account_var.set("网易云账号：匿名模式")
-        self._log("已退出登录，回到匿名模式。")
+        self._log("已退出网易云登录，回到网易云匿名模式；QQ 音乐登录态未改动。")
+
+    # ------------------------------------------------------------------ QQ 音乐独立账号
+    def _refresh_qq_account_ui(self):
+        if self.qq.logged_in:
+            self.qq_account_var.set("QQ 音乐 · 已登录（%s）" % self.qq.account_tag())
+            self.qq_logout_btn.configure(state="normal")
+        else:
+            self.qq_account_var.set("QQ 音乐 · 未登录（匿名 128k）")
+            self.qq_logout_btn.configure(state="disabled", disabledforeground="#A0ACBB")
+
+    def _on_qq_credential(self, cred):
+        self.qq.set_credential(cred)
+        if not self.qq.logged_in:
+            self._log("QQ 音乐登录凭证解析失败，请重新扫码。")
+            return False
+        cfg = load_config()
+        cfg["qq_credential"] = cred
+        save_config(cfg)
+        self._saved_settings = cfg
+        self._refresh_qq_account_ui()
+        if self.source_var.get() == "QQ 音乐":
+            self._apply_source_theme()
+        self._log("QQ 音乐登录成功，凭证已单独保存（%s）。网易云登录态不受影响。" % self.qq.account_tag())
+        return True
+
+    def logout_qq(self):
+        if not self.qq.logged_in:
+            return
+        if not messagebox.askyesno("退出 QQ 音乐", "要清除本机保存的 QQ 音乐登录凭证吗？\n网易云账号不会被退出。"):
+            return
+        self.qq.set_credential(None)
+        cfg = load_config()
+        cfg.pop("qq_credential", None)
+        save_config(cfg)
+        self._saved_settings = cfg
+        self._refresh_qq_account_ui()
+        self._apply_source_theme()
+        self._log("已退出 QQ 音乐，回到匿名 128k 模式；网易云登录态保留。")
+
+    def open_qq_qr_login(self):
+        if self.qq_qr_win is not None and self.qq_qr_win.winfo_exists():
+            self.qq_qr_win.lift()
+            return
+        win = tk.Toplevel(self.root)
+        win.title("QQ 音乐扫码登录")
+        win.geometry("390x520")
+        win.configure(bg=CARD)
+        win.resizable(False, False)
+        win.transient(self.root)
+        self.qq_qr_win = win
+        self.qq_qr_obj = None
+        self.qq_qr_polling = False
+        tk.Label(win, text="QQ 音乐 · 独立账号登录", bg=CARD, fg="#086C4C", font=(FONT, 14, "bold")).pack(pady=(20, 4))
+        tk.Label(win, text="打开手机 QQ → 扫一扫；确认后凭证只保存在本机\n与网易云登录互不影响，退出一个不会影响另一个", bg=CARD,
+                 fg=MUTED, font=(FONT, 9), justify="center").pack()
+        self.qq_img_label = tk.Label(win, bg="white", width=270, height=270)
+        self.qq_img_label.pack(pady=12)
+        self.qq_status_var = tk.StringVar(value="正在获取 QQ 登录二维码…")
+        tk.Label(win, textvariable=self.qq_status_var, bg=CARD, fg=INK, font=(FONT, 10), wraplength=340).pack()
+        tk.Button(win, text="刷新二维码", command=self._start_qq_qr, bg="#E6FAF1", fg="#086C4C", relief="flat",
+                  font=(FONT, 9), padx=12, pady=5, cursor="hand2").pack(pady=12)
+        win.protocol("WM_DELETE_WINDOW", self._close_qq_qr)
+        self._start_qq_qr()
+
+    def _close_qq_qr(self):
+        self.qq_qr_obj = None
+        try:
+            if self.qq_qr_win is not None and self.qq_qr_win.winfo_exists():
+                self.qq_qr_win.destroy()
+        except Exception:
+            pass
+
+    def _qq_qr_alive(self):
+        try:
+            return self.qq_qr_win is not None and self.qq_qr_win.winfo_exists()
+        except Exception:
+            return False
+
+    def _start_qq_qr(self):
+        if not self._qq_qr_alive():
+            return
+        self.qq_qr_polling = False
+        self.qq_qr_obj = None
+        self.qq_status_var.set("正在获取 QQ 登录二维码…")
+
+        def work():
+            try:
+                qr = create_qq_login_qr()
+                img = Image.open(io.BytesIO(qr.data)).convert("RGB").resize((260, 260), Image.Resampling.NEAREST)
+                self.events.put(("qq_qr_image", qr, img))
+            except Exception as e:
+                self.events.put(("qq_qr_error", str(e) or e.__class__.__name__))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _qq_qr_poll(self, qr_obj):
+        if not self._qq_qr_alive() or self.qq_qr_obj is not qr_obj or self.qq_qr_polling:
+            return
+        self.qq_qr_polling = True
+
+        def work():
+            try:
+                event, cred = check_qq_login_qr(qr_obj)
+                self.events.put(("qq_qr_status", qr_obj, event, cred))
+            except Exception as e:
+                self.events.put(("qq_qr_error", "轮询登录状态失败：%s" % (str(e) or e.__class__.__name__)))
+        threading.Thread(target=work, daemon=True).start()
 
     def open_cookie_dialog(self):
         dlg = tk.Toplevel(self.root)
@@ -921,6 +1058,48 @@ class App:
                         self.root.after(700, self._close_qr)
                     else:
                         self.qr_status_var.set("登录失败：%s" % (res.get("message") or code))
+                elif typ == "qq_qr_image":
+                    _, qr_obj, img = ev
+                    if not self._qq_qr_alive():
+                        continue
+                    self.qq_qr_obj = qr_obj
+                    try:
+                        self.qq_qr_photo = ImageTk.PhotoImage(img)
+                        self.qq_img_label.configure(image=self.qq_qr_photo, width=260, height=260)
+                    except Exception:
+                        pass
+                    self.qq_status_var.set("请用手机 QQ 扫描二维码")
+                    self.root.after(1500, lambda q=qr_obj: self._qq_qr_poll(q))
+                elif typ == "qq_qr_error":
+                    if self._qq_qr_alive():
+                        self.qq_qr_polling = False
+                        self.qq_status_var.set("QQ 音乐登录失败：%s" % ev[1])
+                elif typ == "qq_qr_status":
+                    _, qr_obj, event, cred = ev
+                    if qr_obj is not self.qq_qr_obj:
+                        continue
+                    self.qq_qr_polling = False
+                    if not self._qq_qr_alive():
+                        continue
+                    if event == "TIMEOUT":
+                        self.qq_status_var.set("二维码已过期，请点「刷新二维码」")
+                    elif event == "SCAN":
+                        self.qq_status_var.set("等待手机 QQ 扫码…")
+                        self.root.after(1500, lambda q=qr_obj: self._qq_qr_poll(q))
+                    elif event == "CONF":
+                        self.qq_status_var.set("已扫码，请在手机上确认登录")
+                        self.root.after(1200, lambda q=qr_obj: self._qq_qr_poll(q))
+                    elif event == "REFUSE":
+                        self.qq_status_var.set("已取消登录，请重新扫码")
+                    elif event == "DONE":
+                        if cred and self._on_qq_credential(cred):
+                            self.qq_status_var.set("QQ 音乐登录成功！")
+                            self.root.after(700, self._close_qq_qr)
+                        else:
+                            self.qq_status_var.set("QQ 音乐登录未返回有效凭证，请刷新重试")
+                    else:
+                        self.qq_status_var.set("等待手机扫码…（%s）" % event)
+                        self.root.after(1800, lambda q=qr_obj: self._qq_qr_poll(q))
                 elif typ == "row":
                     _, iid, text, *rest = ev
                     self._set_status(iid, text, rest[0] if rest else None)

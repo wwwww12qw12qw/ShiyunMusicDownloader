@@ -3,3 +3,4 @@ mutagen>=1.46
 Pillow>=9.0
 qrcode>=7.0
 cryptography>=41
+qqmusic-api-python==0.9.1
