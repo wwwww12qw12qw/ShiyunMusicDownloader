@@ -22,8 +22,9 @@ from netease_api import (NeteaseClient, NeteaseError, QUALITY_OPTIONS, LEVEL_DES
                          parse_music_input)
 from downloader import download_song, _fmt_size
 from ad_rewards import claim_free_listen, AdRewardError
+from qq_music import QQMusicClient, QQMusicError, parse_qq_input, download_qq_song
 
-APP_TITLE = "网易云音乐下载器 · 独立桌面版"
+APP_TITLE = "网易云 / QQ 音乐下载器 · 独立桌面版"
 BG = "#f4f6fb"
 CARD = "#ffffff"
 INK = "#1f2937"
@@ -46,6 +47,7 @@ class App:
         cfg = load_config()
         self.cookie = cfg.get("cookie", "") or ""
         self.client = NeteaseClient(self.cookie)
+        self.qq = QQMusicClient(os.environ.get("QQMUSIC_COOKIE", "") or cfg.get("qq_cookie", "") or "")
         self._saved_settings = cfg
 
         self.songs = {}          # iid -> song dict
@@ -117,8 +119,8 @@ class App:
         head.pack(fill="x")
         hleft = tk.Frame(head, bg=CARD)
         hleft.pack(side="left", padx=18, pady=12)
-        ttk.Label(hleft, text="网易云音乐下载器", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(hleft, text="独立桌面版 · 无需 Tampermonkey · 搜索 / 链接 / 歌曲ID / 歌单，下载原始 MP3 / FLAC",
+        ttk.Label(hleft, text="网易云 / QQ 音乐下载器", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(hleft, text="独立桌面版 · 搜索 / 链接 / ID · 网易云歌单/专辑/歌手 · 标签 / 封面 / 双语歌词",
                   style="Sub.TLabel").pack(anchor="w", pady=(2, 0))
         hright = tk.Frame(head, bg=CARD)
         hright.pack(side="right", padx=16, pady=12)
@@ -138,6 +140,12 @@ class App:
         ttk.Label(srow, text="歌曲名 / 歌手 / 专辑名，或粘贴歌曲、歌单链接或歌曲ID", style="Card.TLabel").pack(anchor="w")
         srow2 = tk.Frame(search, bg=CARD)
         srow2.pack(fill="x", padx=16, pady=(4, 4))
+        ttk.Label(srow2, text="曲库", style="Card.TLabel").pack(side="left", padx=(0, 5))
+        self.source_var = tk.StringVar(value="QQ 音乐" if cfg.get("source") == "qq" else "网易云音乐")
+        self.source_box = ttk.Combobox(srow2, textvariable=self.source_var, values=["网易云音乐", "QQ 音乐"],
+                                       state="readonly", width=11, font=(FONT, 10))
+        self.source_box.pack(side="left", padx=(0, 8))
+        self.source_box.bind("<<ComboboxSelected>>", self._on_source_change)
         self.query_var = tk.StringVar()
         self.query_entry = ttk.Entry(srow2, textvariable=self.query_var, font=(FONT, 12))
         self.query_entry.pack(side="left", fill="x", expand=True, ipady=4)
@@ -197,6 +205,8 @@ class App:
         self.reward_btn = ttk.Button(act, text="🎁 领免费听 30 分钟", style="Soft.TButton",
                                      command=self.grant_free_listen)
         self.reward_btn.pack(side="left", padx=(8, 0))
+        if self.source_var.get() == "QQ 音乐":
+            self.reward_btn.configure(state="disabled")
         self.queue_var = tk.StringVar(value="队列空闲")
         ttk.Label(act, textvariable=self.queue_var, style="Hint.TLabel").pack(side="right")
 
@@ -233,7 +243,7 @@ class App:
         self.log_text = tk.Text(bottom, height=7, bg="#fbfcfe", fg="#374151", relief="flat",
                                 font=(FONT, 9), wrap="word", state="disabled", padx=10, pady=6)
         self.log_text.pack(fill="x", padx=1, pady=(0, 1))
-        self._log("欢迎使用。匿名即可下载免费歌曲；需要 VIP / 无损音质请点右上角「扫码登录」。")
+        self._log("欢迎使用。右上角「曲库」可切换网易云音乐 / QQ 音乐；网易云免费听时长按钮仅作用于网易云账号。")
 
     # ------------------------------------------------------------------ 小工具
     def _log(self, msg):
@@ -269,9 +279,21 @@ class App:
                 cfg["outdir"] = outdir
             cfg["embed_meta"] = bool(self.meta_var.get())
             cfg["save_lrc"] = bool(self.lrc_var.get())
+            cfg["source"] = "qq" if self.source_var.get() == "QQ 音乐" else "netease"
             save_config(cfg)
         except Exception:
             pass
+
+    def _on_source_change(self, event=None):
+        self._save_settings()
+        if self.source_var.get() == "QQ 音乐":
+            if not self.reward_running:
+                self.reward_btn.configure(state="disabled")
+            self._log("已切换曲库：QQ 音乐。匿名可下可免费完整播放的歌曲（标准 128k MP3）；VIP/付费曲需 QQ 音乐会员权益。")
+        else:
+            if not self.reward_running:
+                self.reward_btn.configure(state="normal")
+            self._log("已切换曲库：网易云音乐。")
 
     def choose_dir(self):
         d = filedialog.askdirectory(initialdir=self.outdir_var.get() or os.path.expanduser("~"))
@@ -453,6 +475,21 @@ class App:
         text = self.query_var.get().strip()
         if not text or self.searching:
             return
+        # 粘贴链接时自动切到对应曲库，避免默认在网易云里搜一段 QQ 链接
+        if "music.163.com" in text and self.source_var.get() != "网易云音乐":
+            self.source_var.set("网易云音乐")
+            self._on_source_change()
+        elif ("y.qq.com" in text or "i.y.qq.com" in text) and self.source_var.get() != "QQ 音乐":
+            if parse_qq_input(text)[0] == "song":
+                self.source_var.set("QQ 音乐")
+                self._on_source_change()
+        if self.source_var.get() == "QQ 音乐":
+            kind, val = parse_qq_input(text)
+            if kind == "song":
+                self._async_qq_single(val)
+            else:
+                self._async_qq_search(text)
+            return
         kind, val = parse_music_input(text)
         if kind == "song":
             self._async_single(val)
@@ -476,6 +513,32 @@ class App:
                 self.events.put(("search_ok", text, songs))
             except Exception as e:
                 self.events.put(("search_err", text, str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _async_qq_search(self, text):
+        self.searching = True
+        self.query_btn.configure(state="disabled")
+        self._log("搜索 QQ 音乐：%s" % text)
+
+        def work():
+            try:
+                songs = self.qq.search(text, limit=30)
+                self.events.put(("search_ok", text, songs))
+            except Exception as e:
+                self.events.put(("search_err", text, str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _async_qq_single(self, mid):
+        self.searching = True
+        self.query_btn.configure(state="disabled")
+        self._log("读取 QQ 音乐歌曲详情：songmid %s" % mid)
+
+        def work():
+            try:
+                song = self.qq.get_song_detail(mid)
+                self.events.put(("single_ok", song))
+            except Exception as e:
+                self.events.put(("single_err", mid, str(e)))
         threading.Thread(target=work, daemon=True).start()
 
     def _async_single(self, song_id):
@@ -545,7 +608,10 @@ class App:
                 return iid
         idx = len(self.order) + 1
         fee = song.get("fee", 0)
-        fee_text = FEE_DESC.get(fee, "免费" if fee == 0 else "其他")
+        if song.get("source") == "qq":
+            fee_text = "会员/付费" if fee else "免费"
+        else:
+            fee_text = FEE_DESC.get(fee, "免费" if fee == 0 else "其他")
         iid = self.tree.insert("", "end", values=(
             idx, song.get("name", ""), song.get("artist", ""), song.get("album", ""),
             format_duration(song.get("duration", 0)), fee_text, status),
@@ -640,7 +706,8 @@ class App:
                     _, ok, a, b = ev
                     self.reward_running = False
                     try:
-                        self.reward_btn.configure(state="normal")
+                        if self.source_var.get() == "网易云音乐":
+                            self.reward_btn.configure(state="normal")
                     except Exception:
                         pass
                     if ok:
@@ -792,9 +859,14 @@ class App:
 
             try:
                 self.events.put(("row", iid, "解析下载地址…", "working"))
-                res = download_song(self.client, song, task["level"], task["outdir"],
-                                    embed=task["embed"], save_lrc=task["save_lrc"],
-                                    progress=progress, log=log, cancel_event=self.cancel_event)
+                if song.get("source") == "qq":
+                    res = download_qq_song(self.qq, song, task["level"], task["outdir"],
+                                           embed=task["embed"], save_lrc=task["save_lrc"],
+                                           progress=progress, log=log, cancel_event=self.cancel_event)
+                else:
+                    res = download_song(self.client, song, task["level"], task["outdir"],
+                                        embed=task["embed"], save_lrc=task["save_lrc"],
+                                        progress=progress, log=log, cancel_event=self.cancel_event)
                 summary = "完成 · %s · %s %s" % (LEVEL_DESC.get(res["level"], res["level"]),
                                                 res["format"].upper(), _fmt_size(res["size"]))
                 # 如果实际音质低于请求音质，在日志里说明

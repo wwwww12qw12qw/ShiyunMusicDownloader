@@ -111,7 +111,10 @@ def embed_metadata(path, fmt, title="", artist="", album="", track_no=0, cover=N
             if year:
                 tags.add(TDRC(encoding=3, text=[year]))
             if source_url:
-                tags.add(TXXX(encoding=3, desc="NETEASE_URL", text=[source_url]))
+                desc = "QQMUSIC_URL" if "y.qq.com" in source_url else "NETEASE_URL"
+                tags.delall("TXXX:NETEASE_URL")
+                tags.delall("TXXX:QQMUSIC_URL")
+                tags.add(TXXX(encoding=3, desc=desc, text=[source_url]))
             tags.save(path, v2_version=3)
         elif fmt == "flac":
             from mutagen.flac import FLAC, Picture
