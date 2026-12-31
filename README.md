@@ -1,9 +1,11 @@
-# 网易云 / QQ 音乐下载器 · 独立桌面版
+# 拾云音乐下载器 · 独立桌面版
+
+> **拾云（Shiyun）** —— 从两片音乐云里挑歌收藏。网易云音乐 + QQ 音乐双源 Windows 桌面下载器，MIT 开源。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D6.svg)](#环境要求)
 
-一个不依赖浏览器扩展、不注入网页的 Windows 桌面音乐下载器：**网易云音乐 + QQ 音乐**双曲库。支持搜索、歌曲 ID / 链接、批量下载原始音频，写入标签、封面、歌词；网易云侧还带一个「看广告免费听」时长领取助手。
+一个不依赖浏览器扩展、不注入网页的 Windows 桌面音乐下载器：**网易云音乐 + QQ 音乐**双曲库。支持搜索、歌曲 ID / 链接、批量下载原始音频，写入标签、封面、歌词；网易云侧还带一个「看广告免费听」时长领取助手。界面按当前曲库切换强调色：网易云为红色、QQ 音乐为绿色，顶部品牌和账户区明确区分「网易云账号」与匿名 QQ 曲库。
 
 > 定位：把**自动领免费听时长 + 试听片段拦截 + 独立桌面下载器**做成一体化。仅用于个人学习、技术交流与正常试听备份，请遵守平台规则；本项目与网易云音乐官方无关。
 
@@ -14,7 +16,7 @@
 - **音质档位**：标准 128k、较高 192k、极高 320k、无损 FLAC、Hi-Res、高清环绕声、沉浸环绕声、杜比全景声、超清母带、臻音全景声。实际返回档位由账号权益与歌曲音源决定，日志会如实写明。
 - **完整下载**：拿到的是 CDN 原始音频流，写入临时 `.part`，校验大小与文件头后落盘为 `歌手 - 歌名.ext`；不二次压缩音频，不覆盖已有同名文件。
 - **标签 / 封面 / 歌词**：MP3 写 ID3v2，FLAC 写 Vorbis Comment + Picture，M4A 写 iTunes 标签；封面大于 640×640 会等比压缩；双语歌词按时间戳堆叠为原文一行、译文一行（同一时间戳），同时嵌入标签并保存同名 `.lrc`。
-- **登录**：手机扫码登录或粘贴 Cookie；Cookie 只存本机 `%APPDATA%\NeteaseDesktopDownloader\config.json`，不进仓库、不打印。
+- **登录**：手机扫码登录或粘贴 Cookie（网易云账号）；Cookie 只存本机 `%APPDATA%\NeteaseDesktopDownloader\config.json`，不进仓库、不打印。改名前的配置目录沿用，老用户升级不丢登录和设置。
 - **下载队列**：单线程队列，实时状态 / 进度条 / 日志；设置即时保存。
 - **🎁 领免费听时长**：点一次完成一次激励广告停留并领取账号的免费听权益，到账后可下载 VIP 歌曲的**完整标准音质 MP3（当前实测 128 kbps）**。
 - **试听片段拦截**：无权益时接口对纯 VIP 歌只返回 `freeTrialInfo={start:0,end:30}` 的 30 秒片段；下载器会报错并停止，绝不把它保存成「完整歌曲」。
@@ -30,8 +32,8 @@
 ## 快速开始
 
 ```powershell
-git clone https://github.com/wwwww12qw12qw/NeteaseDesktopDownloader.git
-cd NeteaseDesktopDownloader
+git clone https://github.com/wwwww12qw12qw/ShiyunMusicDownloader.git
+cd ShiyunMusicDownloader
 
 # 1) Python 依赖
 python -m pip install -r requirements.txt
@@ -45,7 +47,7 @@ cd ..\..
 python app.py
 ```
 
-也可以双击 `启动网易云下载器.cmd`（自动检查 / 安装 Python 依赖并启动 GUI）。仓库不包含 `node_modules`、运行数据或任何账号登录态。
+也可以双击 `启动拾云下载器.cmd`（自动检查 / 安装 Python 依赖并启动 GUI）。仓库不包含 `node_modules`、运行数据或任何账号登录态。
 
 1. 右上角「扫码登录」用手机网易云扫码，或「导入 Cookie」。
 2. 搜索 / 粘贴链接，选中歌曲，点「下载选中」或「下载全部」。
@@ -79,8 +81,8 @@ python app.py
 ## 项目结构
 
 ```text
-NeteaseDesktopDownloader/
-├─ 启动网易云下载器.cmd       双击入口（检查 Python 依赖 → pythonw 启动）
+ShiyunMusicDownloader/
+├─ 启动拾云下载器.cmd         双击入口（检查 Python 依赖 → pythonw 启动）
 ├─ app.py                    Tkinter 界面、下载队列、扫码 / Cookie、免费听按钮
 ├─ ad_rewards.py             调用内置助手领广告时长，不落盘 / 不打印 Cookie
 ├─ netease_api.py            搜索 / 详情 / 歌单 / 播放与下载直链 / 歌词 / 登录 / 链接解析

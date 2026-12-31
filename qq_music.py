@@ -63,15 +63,21 @@ class QQMusicClient:
         album = raw.get("album") or {}
         if not isinstance(album, dict):
             album = {}
+        # 备用搜索入口忽略 new_json，返回旧字段：songmid / songname / albummid / albumname
+        if not album:
+            album = {"mid": raw.get("albummid") or raw.get("album_mid") or "",
+                     "name": raw.get("albumname") or raw.get("album_name") or ""}
         pay = raw.get("pay") or {}
-        fee = 0 if int(pay.get("pay_play") or 0) == 0 else 1
+        pay_play = pay.get("pay_play") if pay.get("pay_play") is not None else pay.get("payplay")
+        fee = 0 if int(pay_play or 0) == 0 else 1
         album_mid = album.get("mid") or ""
         cover = ("https://y.qq.com/music/photo_new/T002R500x500M000%s.jpg" % album_mid) if album_mid else ""
         return {
-            "source": "qq", "id": mid, "mid": mid, "song_id": raw.get("id") or 0,
-            "name": raw.get("title") or raw.get("name") or "未知歌曲", "artist": artist,
+            "source": "qq", "id": mid, "mid": mid, "song_id": raw.get("id") or raw.get("songid") or 0,
+            "name": raw.get("title") or raw.get("name") or raw.get("songname") or "未知歌曲", "artist": artist,
             "album": album.get("name") or "", "album_mid": album_mid,
-            "duration": int(raw.get("interval") or 0), "fee": fee,
+            # 项目统一按毫秒存时长（format_duration 会除以 1000），QQ 接口返回的是秒
+            "duration": int(raw.get("interval") or 0) * 1000, "fee": fee,
             "cover": cover, "track_no": 0, "track_total": 0,
         }
 
@@ -87,15 +93,30 @@ class QQMusicClient:
             raise QQMusicError("请输入要搜索的 QQ 音乐关键词。")
         params = {"format": "json", "p": 1, "n": max(1, min(int(limit), 50)), "w": keyword,
                   "cr": 1, "new_json": 1, "platform": "yqq.json"}
-        try:
-            r = self.session.get("https://c.y.qq.com/soso/fcgi-bin/client_search_cp", params=params, timeout=20)
-            j = r.json()
-        except Exception as e:
-            raise QQMusicError("QQ 音乐搜索失败：%s" % (str(e) or e.__class__.__name__))
-        if j.get("code") not in (0, "0", None):
-            raise QQMusicError("QQ 音乐搜索失败：code=%s" % j.get("code"))
+        # 两个同协议搜索入口轮询：旧入口 client_search_cp 偶尔限流返回 HTTP 500 空包，
+        # search_for_qq_cp 通常仍可用，避免用户搜一次失败就得重开。
+        last_err = ""
+        j = None
+        for url in ("https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp",
+                    "https://c.y.qq.com/soso/fcgi-bin/client_search_cp"):
+            try:
+                r = self.session.get(url, params=params, timeout=20)
+                if r.status_code != 200 or not r.text.strip():
+                    last_err = "HTTP %s 空响应" % r.status_code
+                    continue
+                candidate = r.json()
+                if candidate.get("code") not in (0, "0", None):
+                    last_err = "code=%s" % candidate.get("code")
+                    continue
+                j = candidate
+                break
+            except Exception as e:
+                last_err = str(e) or e.__class__.__name__
+                continue
+        if j is None:
+            raise QQMusicError("QQ 音乐搜索失败（%s），请稍后重试或检查网络。" % last_err)
         raw_list = (((j.get("data") or {}).get("song") or {}).get("list") or [])
-        songs = [self._normalize(x) for x in raw_list if x.get("mid")]
+        songs = [self._normalize(x) for x in raw_list if (x.get("mid") or x.get("songmid"))]
         songs = [s for s in songs if s.get("mid")]
         self._remember(songs)
         return songs

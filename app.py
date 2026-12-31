@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-网易云音乐下载器 · 独立桌面版（不需要 Tampermonkey）
-运行：python app.py         或双击「启动网易云下载器.cmd」
+拾云音乐下载器 · 独立桌面版（网易云音乐 + QQ 音乐）
+运行：python app.py         或双击「启动拾云下载器.cmd」
 """
 import os
 import queue
@@ -24,14 +24,26 @@ from downloader import download_song, _fmt_size
 from ad_rewards import claim_free_listen, AdRewardError
 from qq_music import QQMusicClient, QQMusicError, parse_qq_input, download_qq_song
 
-APP_TITLE = "网易云 / QQ 音乐下载器 · 独立桌面版"
-BG = "#f4f6fb"
-CARD = "#ffffff"
-INK = "#1f2937"
-MUTED = "#6b7280"
-RED = "#d8262e"
-LINE = "#e5e7eb"
+APP_NAME = "拾云音乐下载器"
+APP_TITLE = APP_NAME + " · 独立桌面版"
+BG = "#ECF2F9"
+CARD = "#FFFFFF"
+INK = "#17243B"
+MUTED = "#66768D"
+LINE = "#D8E2EF"
+SOFT = "#F4F8FC"
+BRAND = "#2F5BEA"
+BRAND_SOFT = "#E9F0FF"
+RED = "#2F5BEA"       # 旧代码里的强调色变量保留为品牌蓝（弹窗等继续引用）
 FONT = "Microsoft YaHei UI"
+
+# 双曲库各自的强调色：网易云红 / QQ 绿，切换来源时整窗重点控件跟随变化
+SOURCE_THEME = {
+    "netease": {"label": "网易云音乐", "accent": "#E5484D", "hover": "#C9343A",
+                "pale": "#FFF0F0", "selected": "#FFDCDC", "chip": "#B4232A"},
+    "qq": {"label": "QQ 音乐", "accent": "#0D9F6E", "hover": "#0A825A",
+           "pale": "#E6FAF1", "selected": "#C8F2DF", "chip": "#086C4C"},
+}
 
 
 class App:
@@ -39,9 +51,9 @@ class App:
         self.root = root
         self.root.title(APP_TITLE)
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        w, h = min(1180, sw - 40), min(740, sh - 110)
+        w, h = min(1200, sw - 40), min(800, sh - 76)
         root.geometry("%dx%d+%d+%d" % (w, h, max(0, (sw - w) // 2), max(0, (sh - h) // 2 - 24)))
-        root.minsize(min(980, w), min(620, h))
+        root.minsize(min(1020, w), min(700, h))
         self.root.configure(bg=BG)
 
         cfg = load_config()
@@ -81,6 +93,7 @@ class App:
             st.theme_use("clam")
         except Exception:
             pass
+        self._style = st
         st.configure(".", font=(FONT, 10), background=BG, foreground=INK)
         st.configure("TFrame", background=BG)
         st.configure("Card.TFrame", background=CARD, relief="flat")
@@ -88,162 +101,308 @@ class App:
         st.configure("Card.TLabel", background=CARD, foreground=INK, font=(FONT, 10))
         st.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=(FONT, 9))
         st.configure("Hint.TLabel", background=BG, foreground=MUTED, font=(FONT, 9))
-        st.configure("Title.TLabel", background=CARD, foreground=RED, font=(FONT, 20, "bold"))
-        st.configure("Sub.TLabel", background=CARD, foreground=MUTED, font=(FONT, 10))
-        st.configure("TButton", font=(FONT, 10), padding=(10, 5))
-        st.configure("Small.TButton", font=(FONT, 9), padding=(8, 4))
-        st.configure("Accent.TButton", font=(FONT, 10, "bold"), padding=(14, 7),
-                     background=RED, foreground="#ffffff", borderwidth=0, focusthickness=0)
-        st.map("Accent.TButton", background=[("active", "#b81f26"), ("disabled", "#e5a3a6")])
-        st.configure("Soft.TButton", font=(FONT, 10), padding=(12, 7),
-                     background="#eef1f7", foreground=INK, borderwidth=0)
-        st.map("Soft.TButton", background=[("active", "#e2e6ef")])
         st.configure("Treeview", background="#ffffff", fieldbackground="#ffffff", foreground=INK,
-                     rowheight=30, font=(FONT, 10), borderwidth=0)
-        st.configure("Treeview.Heading", font=(FONT, 10, "bold"), background="#edf0f6",
-                     foreground="#374151", relief="flat", padding=(6, 6))
-        st.map("Treeview", background=[("selected", "#fde2e3")], foreground=[("selected", "#111827")])
-        st.configure("TCombobox", padding=4)
-        st.configure("TCheckbutton", background=CARD, font=(FONT, 10))
-        st.configure("TProgressbar", troughcolor="#eceff5", background=RED, thickness=10)
+                     rowheight=36, font=(FONT, 10), borderwidth=0, relief="flat")
+        st.configure("Treeview.Heading", font=(FONT, 9, "bold"), background="#EEF4FB",
+                     foreground="#4A5D77", relief="flat", padding=(8, 9))
+        st.map("Treeview.Heading", background=[("active", "#E3EDF9")])
+        st.map("Treeview", background=[("selected", "#FFDCDC")], foreground=[("selected", INK)])
+        st.configure("TCombobox", padding=6, fieldbackground=SOFT, background="#E4EDF8",
+                     foreground=INK, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
+                     arrowcolor="#526B8A", selectbackground=SOFT, selectforeground=INK)
+        st.map("TCombobox", fieldbackground=[("readonly", SOFT), ("disabled", "#EEF2F7")],
+               foreground=[("readonly", INK)], selectbackground=[("readonly", SOFT)],
+               selectforeground=[("readonly", INK)], bordercolor=[("focus", BRAND)])
+        st.configure("Card.TCheckbutton", background=CARD, foreground="#34465E", font=(FONT, 9),
+                     focuscolor=CARD)
+        st.map("Card.TCheckbutton", background=[("active", CARD)], foreground=[("active", INK)])
+        st.configure("Accent.TButton", font=(FONT, 9, "bold"), padding=(14, 6), background=BRAND,
+                     foreground="#FFFFFF", borderwidth=0, focusthickness=0)
+        st.map("Accent.TButton", background=[("active", "#2449C4")])
+        st.configure("Accent.Horizontal.TProgressbar", troughcolor="#E7EEF7", background=BRAND,
+                     thickness=10, borderwidth=0, lightcolor=BRAND, darkcolor=BRAND)
+        st.configure("Vertical.TScrollbar", background="#D7E2EF", troughcolor=CARD, borderwidth=0,
+                     arrowsize=13, relief="flat")
+        self.root.option_add("*TCombobox*Listbox.font", (FONT, 10))
+        self.root.option_add("*TCombobox*Listbox.background", CARD)
+        self.root.option_add("*TCombobox*Listbox.foreground", INK)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", BRAND_SOFT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", INK)
 
     # ------------------------------------------------------------------ 界面
     def _build_ui(self):
         root = self.root
         cfg = self._saved_settings
-        outer = ttk.Frame(root, padding=(16, 12, 16, 10))
-        outer.pack(fill="both", expand=True)
+        outer = tk.Frame(root, bg=BG)
+        outer.pack(fill="both", expand=True, padx=16, pady=12)
+        self._theme_key = "qq" if cfg.get("source") == "qq" else "netease"
 
-        # ===== 顶部品牌 / 账号 =====
+        # ===== 顶部品牌 / 网易云账号 =====
         head = tk.Frame(outer, bg=CARD, highlightbackground=LINE, highlightthickness=1)
         head.pack(fill="x")
-        hleft = tk.Frame(head, bg=CARD)
-        hleft.pack(side="left", padx=18, pady=12)
-        ttk.Label(hleft, text="网易云 / QQ 音乐下载器", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(hleft, text="独立桌面版 · 搜索 / 链接 / ID · 网易云歌单/专辑/歌手 · 标签 / 封面 / 双语歌词",
-                  style="Sub.TLabel").pack(anchor="w", pady=(2, 0))
+        brand = tk.Frame(head, bg=CARD)
+        brand.pack(side="left", padx=18, pady=13)
+        logo = tk.Canvas(brand, width=48, height=48, bg=CARD, highlightthickness=0)
+        logo.pack(side="left", padx=(0, 12))
+        logo.create_oval(2, 2, 46, 46, fill=BRAND, outline="")
+        logo.create_oval(10, 10, 38, 38, fill="#5F84F5", outline="")
+        logo.create_oval(18, 18, 30, 30, fill="#FFFFFF", outline="")
+        logo.create_oval(22, 22, 26, 26, fill=BRAND, outline="")
+        brand_text = tk.Frame(brand, bg=CARD)
+        brand_text.pack(side="left")
+        title_row = tk.Frame(brand_text, bg=CARD)
+        title_row.pack(anchor="w")
+        tk.Label(title_row, text="拾云", bg=CARD, fg=BRAND, font=(FONT, 21, "bold")).pack(side="left")
+        tk.Label(title_row, text="音乐下载器", bg=CARD, fg=INK, font=(FONT, 21, "bold")).pack(side="left")
+        tk.Label(brand_text, text="SHIYUN MUSIC   ·   网易云 / QQ 音乐双源桌面下载",
+                 bg=CARD, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(1, 0))
+
         hright = tk.Frame(head, bg=CARD)
         hright.pack(side="right", padx=16, pady=12)
-        self.account_var = tk.StringVar(value="账号：检测中…")
-        self.account_lbl = ttk.Label(hright, textvariable=self.account_var, style="Card.TLabel")
-        self.account_lbl.pack(side="left", padx=(0, 10))
-        ttk.Button(hright, text="扫码登录", style="Accent.TButton", command=self.open_qr_login).pack(side="left", padx=3)
-        ttk.Button(hright, text="导入 Cookie", style="Small.TButton", command=self.open_cookie_dialog).pack(side="left", padx=3)
-        self.logout_btn = ttk.Button(hright, text="退出", style="Small.TButton", command=self.logout)
-        self.logout_btn.pack(side="left", padx=3)
+        self.account_var = tk.StringVar(value="网易云账号：检测中…")
+        account_chip = tk.Frame(hright, bg=BRAND_SOFT)
+        account_chip.pack(side="left", padx=(0, 12))
+        self.account_lbl = tk.Label(account_chip, textvariable=self.account_var, bg=BRAND_SOFT,
+                                    fg="#2848A8", font=(FONT, 9), padx=11, pady=6)
+        self.account_lbl.pack()
+        tk.Button(hright, text="扫码登录", command=self.open_qr_login, bg="#1D2E50", fg="#FFFFFF",
+                  activebackground="#2D4678", activeforeground="#FFFFFF", font=(FONT, 9, "bold"),
+                  relief="flat", bd=0, highlightthickness=0, padx=14, pady=7, cursor="hand2").pack(side="left", padx=(0, 6))
+        tk.Button(hright, text="导入 Cookie", command=self.open_cookie_dialog, bg="#EAF1FA", fg="#314867",
+                  activebackground="#DCE8F7", activeforeground=INK, font=(FONT, 9), relief="flat", bd=0,
+                  highlightthickness=0, padx=12, pady=7, cursor="hand2").pack(side="left", padx=(0, 6))
+        self.logout_btn = tk.Button(hright, text="退出", command=self.logout, bg="#F3F6FA", fg="#586B85",
+                                    activebackground="#E6EDF6", activeforeground=INK, font=(FONT, 9), relief="flat", bd=0,
+                                    highlightthickness=0, padx=10, pady=7, cursor="hand2")
+        self.logout_btn.pack(side="left")
 
-        # ===== 搜索区 =====
+        # ===== 搜索区：来源色块切换 + 大输入框 =====
         search = tk.Frame(outer, bg=CARD, highlightbackground=LINE, highlightthickness=1)
         search.pack(fill="x", pady=(10, 8))
         srow = tk.Frame(search, bg=CARD)
-        srow.pack(fill="x", padx=16, pady=(12, 4))
-        ttk.Label(srow, text="歌曲名 / 歌手 / 专辑名，或粘贴歌曲、歌单链接或歌曲ID", style="Card.TLabel").pack(anchor="w")
+        srow.pack(fill="x", padx=18, pady=(12, 7))
+        tk.Label(srow, text="搜索与添加", bg=CARD, fg=INK, font=(FONT, 11, "bold")).pack(side="left")
+        self.source_state_var = tk.StringVar()
+        self.source_state_lbl = tk.Label(srow, textvariable=self.source_state_var, font=(FONT, 9, "bold"),
+                                         padx=10, pady=3)
+        self.source_state_lbl.pack(side="right")
         srow2 = tk.Frame(search, bg=CARD)
-        srow2.pack(fill="x", padx=16, pady=(4, 4))
-        ttk.Label(srow2, text="曲库", style="Card.TLabel").pack(side="left", padx=(0, 5))
+        srow2.pack(fill="x", padx=18, pady=(0, 7))
         self.source_var = tk.StringVar(value="QQ 音乐" if cfg.get("source") == "qq" else "网易云音乐")
-        self.source_box = ttk.Combobox(srow2, textvariable=self.source_var, values=["网易云音乐", "QQ 音乐"],
-                                       state="readonly", width=11, font=(FONT, 10))
-        self.source_box.pack(side="left", padx=(0, 8))
-        self.source_box.bind("<<ComboboxSelected>>", self._on_source_change)
+        self.source_buttons = {}
+        for value in ("网易云音乐", "QQ 音乐"):
+            b = tk.Button(srow2, text=value, command=lambda v=value: self._select_source(v),
+                          font=(FONT, 10, "bold"), relief="flat", bd=0, highlightthickness=0,
+                          padx=15, pady=8, cursor="hand2")
+            b.pack(side="left", padx=(0, 6))
+            self.source_buttons[value] = b
         self.query_var = tk.StringVar()
-        self.query_entry = ttk.Entry(srow2, textvariable=self.query_var, font=(FONT, 12))
-        self.query_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        self.query_entry = tk.Entry(srow2, textvariable=self.query_var, font=(FONT, 12), bg=SOFT, fg=INK,
+                                    insertbackground=INK, relief="flat", bd=0, highlightthickness=1,
+                                    highlightbackground="#D5E0ED", highlightcolor=BRAND)
+        self.query_entry.pack(side="left", fill="x", expand=True, ipady=8, padx=(8, 8))
         self.query_entry.bind("<Return>", self.on_query)
-        self.query_btn = ttk.Button(srow2, text="搜索 / 添加", style="Accent.TButton", command=self.on_query)
-        self.query_btn.pack(side="left", padx=(8, 0))
-        srow3 = tk.Frame(search, bg=CARD)
-        srow3.pack(fill="x", padx=16, pady=(0, 10))
-        ttk.Label(srow3, text="例：夜曲   |   歌曲/歌单/专辑/歌手链接或ID，如 https://music.163.com/album?id=18883   |   https://music.163.com/artist?id=6452",
-                  style="Muted.TLabel").pack(anchor="w")
+        self.query_btn = tk.Button(srow2, text="搜索 / 添加", command=self.on_query, bg=BRAND, fg="#FFFFFF",
+                                   activebackground="#2449C4", activeforeground="#FFFFFF", disabledforeground="#B9C6D8",
+                                   font=(FONT, 10, "bold"), relief="flat", bd=0, highlightthickness=0,
+                                   padx=20, pady=8, cursor="hand2")
+        self.query_btn.pack(side="left")
+        self.search_hint_var = tk.StringVar()
+        tk.Label(search, textvariable=self.search_hint_var, bg=CARD, fg=MUTED, font=(FONT, 9),
+                 anchor="w", justify="left").pack(fill="x", padx=18, pady=(0, 11))
 
         # ===== 下载选项 =====
         opt = tk.Frame(outer, bg=CARD, highlightbackground=LINE, highlightthickness=1)
         opt.pack(fill="x", pady=(0, 8))
         orow = tk.Frame(opt, bg=CARD)
-        orow.pack(fill="x", padx=16, pady=(10, 4))
-        ttk.Label(orow, text="音质", style="Card.TLabel").pack(side="left")
+        orow.pack(fill="x", padx=18, pady=(11, 5))
+        tk.Label(orow, text="下载设置", bg=CARD, fg=INK, font=(FONT, 11, "bold")).pack(side="left", padx=(0, 16))
+        tk.Label(orow, text="音质", bg=CARD, fg="#50627B", font=(FONT, 9)).pack(side="left")
         self.quality_names = [name for _, name, _ in QUALITY_OPTIONS]
-        saved_quality = cfg.get("quality")
-        if saved_quality not in self.quality_names:
-            saved_quality = "极高 320k MP3"
+        self._qq_quality_options = [("standard", "标准 128k MP3"), ("exhigh", "320k MP3（需 QQ 会员）"),
+                                    ("lossless", "无损 FLAC（需 QQ 会员）")]
+        self._netease_quality_options = [(key, name) for key, name, _ in QUALITY_OPTIONS]
+        self._current_quality_options = (self._qq_quality_options if self.source_var.get() == "QQ 音乐"
+                                         else self._netease_quality_options)
+        if self.source_var.get() == "QQ 音乐":
+            want_q = cfg.get("qq_quality") or "standard"
+            saved_quality = next((label for key, label in self._current_quality_options if key == want_q),
+                                 self._current_quality_options[0][1])
+        else:
+            saved_quality = cfg.get("quality")
+            if saved_quality not in self.quality_names:
+                saved_quality = "极高 320k MP3"
         self.quality_var = tk.StringVar(value=saved_quality)
-        self.quality_box = ttk.Combobox(orow, textvariable=self.quality_var, values=self.quality_names,
-                                        state="readonly", width=20, font=(FONT, 10))
-        self.quality_box.pack(side="left", padx=(6, 18))
+        self.quality_box = ttk.Combobox(orow, textvariable=self.quality_var,
+                                        values=[label for _, label in self._current_quality_options],
+                                        state="readonly", width=24, font=(FONT, 10))
+        self.quality_box.pack(side="left", padx=(7, 18))
         self.quality_box.bind("<<ComboboxSelected>>", self._save_settings)
-        ttk.Label(orow, text="保存到", style="Card.TLabel").pack(side="left")
-        default_dir = os.path.join(os.path.expanduser("~"), "Music", "网易云下载")
+        tk.Label(orow, text="保存到", bg=CARD, fg="#50627B", font=(FONT, 9)).pack(side="left")
+        default_dir = os.path.join(os.path.expanduser("~"), "Music", "拾云下载")
         saved_outdir = cfg.get("outdir")
         if not isinstance(saved_outdir, str) or not saved_outdir.strip():
             saved_outdir = default_dir
         self.outdir_var = tk.StringVar(value=os.path.expanduser(saved_outdir.strip()))
-        self.outdir_entry = ttk.Entry(orow, textvariable=self.outdir_var, font=(FONT, 10))
-        self.outdir_entry.pack(side="left", fill="x", expand=True, padx=(6, 6), ipady=3)
+        self.outdir_entry = tk.Entry(orow, textvariable=self.outdir_var, font=(FONT, 9), bg=SOFT, fg=INK,
+                                     insertbackground=INK, relief="flat", bd=0, highlightthickness=1,
+                                     highlightbackground="#D5E0ED", highlightcolor=BRAND)
+        self.outdir_entry.pack(side="left", fill="x", expand=True, padx=(7, 7), ipady=5)
         self.outdir_entry.bind("<FocusOut>", self._save_settings)
         self.outdir_entry.bind("<Return>", self._save_settings)
-        ttk.Button(orow, text="浏览…", style="Small.TButton", command=self.choose_dir).pack(side="left", padx=(0, 6))
-        ttk.Button(orow, text="打开目录", style="Small.TButton", command=self.open_outdir).pack(side="left")
+        self._tiny_btn(orow, "浏览…", self.choose_dir).pack(side="left", padx=(0, 6))
+        self._tiny_btn(orow, "打开目录", self.open_outdir).pack(side="left")
 
         orow2 = tk.Frame(opt, bg=CARD)
-        orow2.pack(fill="x", padx=16, pady=(2, 10))
+        orow2.pack(fill="x", padx=18, pady=(1, 11))
+        tk.Frame(orow2, bg=CARD, width=96, height=1).pack(side="left")
         saved_meta = cfg.get("embed_meta", True)
         saved_lrc = cfg.get("save_lrc", True)
         self.meta_var = tk.BooleanVar(value=bool(saved_meta) if isinstance(saved_meta, bool) else True)
         self.lrc_var = tk.BooleanVar(value=bool(saved_lrc) if isinstance(saved_lrc, bool) else True)
-        ttk.Checkbutton(orow2, text="写入歌曲标签（标题 / 歌手 / 专辑 / 封面 / 歌词）", variable=self.meta_var,
-                        command=self._save_settings).pack(side="left")
-        ttk.Checkbutton(orow2, text="同时保存 .lrc 歌词文件", variable=self.lrc_var,
-                        command=self._save_settings).pack(side="left", padx=(18, 0))
-        ttk.Label(orow2, text="实际音质由账号权限和歌曲本身决定", style="Muted.TLabel").pack(side="right")
+        tk.Checkbutton(orow2, text="写入标签（标题 / 歌手 / 专辑 / 封面 / 歌词）", variable=self.meta_var,
+                       command=self._save_settings, onvalue=True, offvalue=False, indicatoron=False,
+                       bg="#F1F5FB", fg="#4C627D", selectcolor="#DCEAFF", activebackground="#E6EEF8",
+                       activeforeground=INK, font=(FONT, 9), relief="flat", bd=0, highlightthickness=0,
+                       padx=10, pady=4, cursor="hand2").pack(side="left")
+        tk.Checkbutton(orow2, text="同时保存 .lrc 歌词文件", variable=self.lrc_var,
+                       command=self._save_settings, onvalue=True, offvalue=False, indicatoron=False,
+                       bg="#F1F5FB", fg="#4C627D", selectcolor="#DCEAFF", activebackground="#E6EEF8",
+                       activeforeground=INK, font=(FONT, 9), relief="flat", bd=0, highlightthickness=0,
+                       padx=10, pady=4, cursor="hand2").pack(side="left", padx=(10, 0))
+        tk.Label(orow2, text="实际音质以账号权益和音源为准", bg=CARD, fg=MUTED, font=(FONT, 9)).pack(side="right")
 
-        # ===== 操作栏 =====
-        act = ttk.Frame(outer)
-        act.pack(fill="x", pady=(0, 6))
-        ttk.Button(act, text="⬇ 下载选中", style="Accent.TButton", command=self.download_selected).pack(side="left")
-        ttk.Button(act, text="下载全部", style="Soft.TButton", command=self.download_all).pack(side="left", padx=(8, 0))
-        self.reward_btn = ttk.Button(act, text="🎁 领免费听 30 分钟", style="Soft.TButton",
-                                     command=self.grant_free_listen)
-        self.reward_btn.pack(side="left", padx=(8, 0))
-        if self.source_var.get() == "QQ 音乐":
-            self.reward_btn.configure(state="disabled")
-        self.queue_var = tk.StringVar(value="队列空闲")
-        ttk.Label(act, textvariable=self.queue_var, style="Hint.TLabel").pack(side="right")
-
-        # ===== 结果表格 =====
+        # ===== 结果区：工具栏和歌曲表格在同一张白卡片内 =====
         table_wrap = tk.Frame(outer, bg=CARD, highlightbackground=LINE, highlightthickness=1)
         table_wrap.pack(fill="both", expand=True)
+        act = tk.Frame(table_wrap, bg=CARD)
+        act.pack(fill="x", padx=16, pady=(11, 10))
+        self.dl_selected_btn = tk.Button(act, text="⬇  下载选中", command=self.download_selected, bg=BRAND, fg="#FFFFFF",
+                                         activebackground="#2449C4", activeforeground="#FFFFFF", font=(FONT, 10, "bold"),
+                                         relief="flat", bd=0, highlightthickness=0, padx=15, pady=7, cursor="hand2")
+        self.dl_selected_btn.pack(side="left")
+        self.dl_all_btn = tk.Button(act, text="下载全部", command=self.download_all, bg="#E8EFF9", fg="#2C4665",
+                                    activebackground="#D9E6F6", activeforeground=INK, font=(FONT, 10),
+                                    relief="flat", bd=0, highlightthickness=0, padx=15, pady=7, cursor="hand2")
+        self.dl_all_btn.pack(side="left", padx=(7, 0))
+        self.reward_btn = tk.Button(act, text="🎁 领免费听 30 分钟", command=self.grant_free_listen,
+                                    font=(FONT, 9, "bold"), relief="flat", bd=0, highlightthickness=0,
+                                    padx=13, pady=7, cursor="hand2")
+        self.reward_btn.pack(side="left", padx=(7, 0))
+        self.queue_var = tk.StringVar(value="队列空闲")
+        tk.Label(act, textvariable=self.queue_var, bg="#F0F5FB", fg="#526882", font=(FONT, 9),
+                 padx=10, pady=5).pack(side="right")
+        self.result_count_var = tk.StringVar(value="还没有歌曲")
+        tk.Label(act, textvariable=self.result_count_var, bg=CARD, fg=MUTED, font=(FONT, 9)).pack(side="right", padx=(0, 10))
+        tk.Frame(table_wrap, bg="#E8EEF6", height=1).pack(fill="x", padx=1)
+
         cols = ("idx", "title", "artist", "album", "dur", "tag", "status")
-        self.tree = ttk.Treeview(table_wrap, columns=cols, show="headings", selectmode="extended")
-        headers = {"idx": ("#", 44, "center"), "title": ("歌曲名", 260, "w"), "artist": ("歌手", 170, "w"),
-                   "album": ("专辑", 190, "w"), "dur": ("时长", 66, "center"), "tag": ("权限", 78, "center"),
-                   "status": ("状态", 250, "w")}
+        table_body = tk.Frame(table_wrap, bg=CARD)
+        table_body.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(table_body, columns=cols, show="headings", selectmode="extended")
+        headers = {"idx": ("#", 44, "center"), "title": ("歌曲名", 275, "w"), "artist": ("歌手", 180, "w"),
+                   "album": ("专辑", 215, "w"), "dur": ("时长", 72, "center"), "tag": ("权限", 92, "center"),
+                   "status": ("状态", 235, "w")}
         for c in cols:
             text, width, anchor = headers[c]
             self.tree.heading(c, text=text)
             self.tree.column(c, width=width, anchor=anchor, stretch=(c in ("title", "artist", "album", "status")),
                              minwidth=40)
-        self.tree.tag_configure("odd", background="#f8fafc")
-        self.tree.tag_configure("even", background="#ffffff")
-        vsb = ttk.Scrollbar(table_wrap, orient="vertical", command=self.tree.yview)
+        self.tree.tag_configure("odd", background="#F7FAFD")
+        self.tree.tag_configure("even", background="#FFFFFF")
+        # 表格内边距：用空列无法加左边距，给行高和首列宽度留一点呼吸
+        vsb = ttk.Scrollbar(table_body, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=vsb.set)
-        self.tree.pack(side="left", fill="both", expand=True, padx=(1, 0), pady=1)
+        self.tree.pack(side="left", fill="both", expand=True, padx=(0, 0), pady=(0, 0))
         vsb.pack(side="right", fill="y")
         self.tree.bind("<Double-1>", lambda e: self.download_selected())
 
         # ===== 进度 + 日志 =====
         bottom = tk.Frame(outer, bg=CARD, highlightbackground=LINE, highlightthickness=1)
-        bottom.pack(fill="x", pady=(8, 0))
+        # 进度/日志固定在底部并先于可伸缩表格占位，窗口再矮也不会被挤掉
+        bottom.pack(side="bottom", fill="x", pady=(9, 0), before=table_wrap)
         prow = tk.Frame(bottom, bg=CARD)
-        prow.pack(fill="x", padx=14, pady=(8, 4))
-        self.progressbar = ttk.Progressbar(prow, mode="determinate", maximum=100, length=260)
+        prow.pack(fill="x", padx=16, pady=(10, 4))
+        tk.Label(prow, text="下载进度", bg=CARD, fg=INK, font=(FONT, 9, "bold")).pack(side="left", padx=(0, 12))
+        self.progressbar = ttk.Progressbar(prow, mode="determinate", maximum=100, length=280,
+                                           style="Accent.Horizontal.TProgressbar")
         self.progressbar.pack(side="left")
         self.progress_var = tk.StringVar(value="就绪")
-        ttk.Label(prow, textvariable=self.progress_var, style="Card.TLabel").pack(side="left", padx=(10, 0))
-        self.log_text = tk.Text(bottom, height=7, bg="#fbfcfe", fg="#374151", relief="flat",
-                                font=(FONT, 9), wrap="word", state="disabled", padx=10, pady=6)
+        tk.Label(prow, textvariable=self.progress_var, bg=CARD, fg="#405572", font=(FONT, 9)).pack(side="left", padx=(12, 0))
+        self.log_text = tk.Text(bottom, height=4, bg="#F7FAFD", fg="#40536D", relief="flat", bd=0,
+                                font=(FONT, 9), wrap="word", state="disabled", padx=12, pady=7,
+                                insertbackground=INK, highlightthickness=0, selectbackground="#DCE8FA")
         self.log_text.pack(fill="x", padx=1, pady=(0, 1))
-        self._log("欢迎使用。右上角「曲库」可切换网易云音乐 / QQ 音乐；网易云免费听时长按钮仅作用于网易云账号。")
+        self._apply_source_theme()
+        self._log("欢迎使用拾云音乐下载器。上方可切换网易云音乐 / QQ 音乐曲库；右侧登录的是网易云账号，免费听时长只作用于网易云。")
+
+    # ------------------------------------------------------------------ 外观 / 曲库切换
+    def _tiny_btn(self, parent, text, command):
+        return tk.Button(parent, text=text, command=command, bg="#EAF1FA", fg="#35506F",
+                         activebackground="#DAE7F7", activeforeground=INK, font=(FONT, 9),
+                         relief="flat", bd=0, highlightthickness=0, padx=11, pady=5, cursor="hand2")
+
+    def _refresh_quality_options(self):
+        """按当前曲库切换音质列表，并恢复该曲库上次选择。"""
+        cfg = self._saved_settings or {}
+        if self.source_var.get() == "QQ 音乐":
+            self._current_quality_options = self._qq_quality_options
+            key = cfg.get("qq_quality") or "standard"
+            label = next((lb for k, lb in self._qq_quality_options if k == key), self._qq_quality_options[0][1])
+        else:
+            self._current_quality_options = self._netease_quality_options
+            label = cfg.get("quality")
+            if label not in self.quality_names:
+                label = "极高 320k MP3"
+        self.quality_box.configure(values=[lb for _, lb in self._current_quality_options])
+        self.quality_var.set(label)
+
+    def _update_reward_button(self):
+        """网易云专属按钮：QQ 曲库或领取中禁用；可用时用琥珀色强调。"""
+        if not hasattr(self, "reward_btn"):
+            return
+        if self.reward_running:
+            self.reward_btn.configure(state="disabled", text="正在领取…", bg="#F5E8BF", fg="#8A6417",
+                                      disabledforeground="#8A6417")
+        elif self.source_var.get() == "QQ 音乐":
+            self.reward_btn.configure(state="disabled", text="🎁 领免费听 30 分钟", bg="#EEF2F7",
+                                      fg="#A0ACBB", disabledforeground="#A0ACBB")
+        else:
+            self.reward_btn.configure(state="normal", text="🎁 领免费听 30 分钟", bg="#FFF0C7", fg="#805000",
+                                      activebackground="#FFE29A", activeforeground="#6B4200",
+                                      disabledforeground="#A0ACBB")
+
+    def _apply_source_theme(self):
+        """按当前曲库设置强调色、来源提示和音质选项。"""
+        key = "qq" if self.source_var.get() == "QQ 音乐" else "netease"
+        self._theme_key = key
+        th = SOURCE_THEME[key]
+        accent, hover, pale, chip = th["accent"], th["hover"], th["pale"], th["chip"]
+        for value, btn in self.source_buttons.items():
+            k = "qq" if value == "QQ 音乐" else "netease"
+            t = SOURCE_THEME[k]
+            if value == self.source_var.get():
+                btn.configure(bg=t["accent"], fg="#FFFFFF", activebackground=t["hover"], activeforeground="#FFFFFF")
+            else:
+                btn.configure(bg="#EBF1F8", fg="#5C6F87", activebackground="#DEE8F4", activeforeground=INK)
+        self.query_btn.configure(bg=accent, activebackground=hover, activeforeground="#FFFFFF")
+        self.dl_selected_btn.configure(bg=accent, activebackground=hover, activeforeground="#FFFFFF")
+        self.source_state_lbl.configure(bg=pale, fg=chip)
+        self.source_state_var.set("当前 · QQ 音乐（匿名）" if key == "qq" else "当前 · 网易云音乐")
+        if key == "qq":
+            self.search_hint_var.set("支持歌曲名 / 歌手 / 专辑搜索，或粘贴 QQ 音乐歌曲链接、songmid　·　匿名当前仅可下可免费完整播放的歌曲（标准 128k）")
+        else:
+            self.search_hint_var.set("支持歌曲名 / 歌手 / 专辑，或网易云歌曲、歌单、专辑、歌手链接与歌曲 ID　·　VIP / 无损由账号权益决定")
+        self.query_entry.configure(highlightcolor=accent)
+        self._style.configure("Accent.Horizontal.TProgressbar", background=accent, lightcolor=accent, darkcolor=accent)
+        self._style.map("Treeview", background=[("selected", th["selected"])], foreground=[("selected", INK)])
+        self._refresh_quality_options()
+        self._update_reward_button()
+
+    def _select_source(self, value):
+        if self.source_var.get() != value:
+            self.source_var.set(value)
+            self._on_source_change()
 
     # ------------------------------------------------------------------ 小工具
     def _log(self, msg):
@@ -258,10 +417,10 @@ class App:
 
     def _selected_quality(self):
         name = self.quality_var.get()
-        for key, disp, _ in QUALITY_OPTIONS:
+        for key, disp in self._current_quality_options:
             if disp == name:
                 return key
-        return "exhigh"
+        return "standard" if self.source_var.get() == "QQ 音乐" else "exhigh"
 
     def _set_status(self, iid, text, state=None):
         if self.tree.exists(iid):
@@ -273,7 +432,10 @@ class App:
         """把界面上的下载设置写回本机配置（与登录 Cookie 存在同一个文件里，互不覆盖）。"""
         try:
             cfg = load_config()
-            cfg["quality"] = self.quality_var.get()
+            if self.source_var.get() == "QQ 音乐":
+                cfg["qq_quality"] = self._selected_quality()
+            else:
+                cfg["quality"] = self.quality_var.get()
             outdir = self.outdir_var.get().strip()
             if outdir:
                 cfg["outdir"] = outdir
@@ -281,18 +443,16 @@ class App:
             cfg["save_lrc"] = bool(self.lrc_var.get())
             cfg["source"] = "qq" if self.source_var.get() == "QQ 音乐" else "netease"
             save_config(cfg)
+            self._saved_settings = cfg
         except Exception:
             pass
 
     def _on_source_change(self, event=None):
+        self._apply_source_theme()
         self._save_settings()
         if self.source_var.get() == "QQ 音乐":
-            if not self.reward_running:
-                self.reward_btn.configure(state="disabled")
             self._log("已切换曲库：QQ 音乐。匿名可下可免费完整播放的歌曲（标准 128k MP3）；VIP/付费曲需 QQ 音乐会员权益。")
         else:
-            if not self.reward_running:
-                self.reward_btn.configure(state="normal")
             self._log("已切换曲库：网易云音乐。")
 
     def choose_dir(self):
@@ -302,7 +462,7 @@ class App:
             self._save_settings()
 
     def open_outdir(self):
-        d = self.outdir_var.get().strip() or os.path.join(os.path.expanduser("~"), "Music", "网易云下载")
+        d = self.outdir_var.get().strip() or os.path.join(os.path.expanduser("~"), "Music", "拾云下载")
         try:
             os.makedirs(d, exist_ok=True)
             os.startfile(d)
@@ -318,7 +478,7 @@ class App:
             messagebox.showinfo("免费听时长", "请先扫码登录网易云账号，再领取。")
             return
         self.reward_running = True
-        self.reward_btn.configure(state="disabled")
+        self._update_reward_button()
         self._log("正在领取免费听时长（激励广告需要停留约 6 秒）…")
 
         def work():
@@ -335,9 +495,9 @@ class App:
     # ------------------------------------------------------------------ 账号
     def _refresh_account_async(self):
         if not self.client.is_logged_in_hint():
-            self.account_var.set("账号：匿名模式")
+            self.account_var.set("网易云账号：匿名模式")
             return
-        self.account_var.set("账号：验证中…")
+        self.account_var.set("网易云账号：验证中…")
 
         def work():
             try:
@@ -349,10 +509,10 @@ class App:
 
     def _on_account(self, nick):
         if self.client.is_logged_in_hint():
-            self.account_var.set("账号：已登录 · %s" % (nick or "网易云用户"))
-            self._log("已登录：%s" % (nick or "网易云用户"))
+            self.account_var.set("网易云 · %s" % (nick or "已登录"))
+            self._log("网易云账号已登录：%s" % (nick or "网易云用户"))
         else:
-            self.account_var.set("账号：匿名模式")
+            self.account_var.set("网易云账号：匿名模式")
 
     def logout(self):
         if not self.cookie:
@@ -364,7 +524,7 @@ class App:
         cfg = load_config()
         cfg.pop("cookie", None)
         save_config(cfg)
-        self.account_var.set("账号：匿名模式")
+        self.account_var.set("网易云账号：匿名模式")
         self._log("已退出登录，回到匿名模式。")
 
     def open_cookie_dialog(self):
@@ -600,6 +760,8 @@ class App:
         self.songs.clear()
         self.order.clear()
         self.row_state.clear()
+        if hasattr(self, "result_count_var"):
+            self.result_count_var.set("还没有歌曲")
 
     def _add_row(self, song, status="待下载"):
         # 当前列表内按歌曲 ID 去重
@@ -619,6 +781,8 @@ class App:
         self.songs[iid] = song
         self.order.append(iid)
         self.row_state[iid] = "idle"
+        if hasattr(self, "result_count_var"):
+            self.result_count_var.set("共 %d 首" % len(self.order))
         return iid
 
     # ------------------------------------------------------------------ 事件处理
@@ -705,11 +869,7 @@ class App:
                 elif typ == "reward_done":
                     _, ok, a, b = ev
                     self.reward_running = False
-                    try:
-                        if self.source_var.get() == "网易云音乐":
-                            self.reward_btn.configure(state="normal")
-                    except Exception:
-                        pass
+                    self._update_reward_button()
                     if ok:
                         tail = ("，当前剩余 %g 分钟" % b) if b is not None else ""
                         self._log("免费听时长领取成功：+%d 分钟%s。有效期内可下载 VIP 歌曲的完整标准音质 MP3（128kbps）。" % (a, tail))
@@ -818,7 +978,7 @@ class App:
 
     def _enqueue(self, iids):
         self._save_settings()
-        outdir = self.outdir_var.get().strip() or os.path.join(os.path.expanduser("~"), "Music", "网易云下载")
+        outdir = self.outdir_var.get().strip() or os.path.join(os.path.expanduser("~"), "Music", "拾云下载")
         try:
             os.makedirs(outdir, exist_ok=True)
         except Exception as e:
