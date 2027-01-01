@@ -20,6 +20,7 @@
 - **下载队列**：单线程队列，实时状态 / 进度条 / 日志；设置即时保存。
 - **🎁 领免费听时长**：点一次完成一次激励广告停留并领取账号的免费听权益，到账后可下载 VIP 歌曲的**完整标准音质 MP3（当前实测 128 kbps）**。
 - **试听片段拦截**：无权益时接口对纯 VIP 歌只返回 `freeTrialInfo={start:0,end:30}` 的 30 秒片段；下载器会报错并停止，绝不把它保存成「完整歌曲」。
+- **网易云 VIP 解锁**：勾选「VIP 解锁（第三方音源）」后，网易云只给试听、不给地址、或实际档位低于请求时，自动用本地 UnblockNeteaseMusic 在酷我 / 咪咕 / JOOX / QQ / 酷狗等平台匹配完整音源，下载后做文件头与真实时长校验，再沿用网易云的标题 / 歌手 / 专辑 / 封面 / 歌词写标签。加密 `.mflac/.mgg` 会跳过；错版同名歌按时长丢弃。
 - **QQ 音乐两种取流**：匿名走公开 Web 接口，可下允许免费完整播放的歌曲，标准 128 kbps MP3。登录 QQ 音乐后通过 `qqmusic-api-python` 的带凭证签名取流，按当前 QQ 账号的绿钻会员 / 已到账的免费听权益返回实际可用档位（匿名无权益的曲目会明确报权益限制）。QQ 曲目同样写入标题 / 歌手 / 专辑 / 封面 / 歌词与 `QQMUSIC_URL` 来源标签。
 
 ## 环境要求
@@ -42,6 +43,11 @@ python -m pip install -r requirements.txt
 cd ad_reward_helper\netease-api
 pnpm install --frozen-lockfile --prod --ignore-scripts
 cd ..\..
+
+# 2.1) 首次安装网易云 VIP 解锁助手（已装可跳过）
+cd unblock_helper
+npm install --omit=dev --no-audit --no-fund
+cd ..
 
 # 3) 启动
 python app.py
@@ -78,6 +84,16 @@ python app.py
 - 对照：周杰伦《晴天》等 QQ 会员 / 付费曲目，匿名请求 M500 / M800 / F000 均拿不到 `purl`，下载器明确提示「需要 QQ 音乐会员/付费专辑权益」并停止，不会保存空文件或试听片。
 - **当前边界**：QQ 音乐匿名只支持可免费完整播放的歌曲，标准 128k MP3；QQ 扫码登录与凭证保存已接入，但登录后的高音质 / 会员曲取流依赖你自己的 QQ 账号权益，开发环境没有可扫码的 QQ 账号，因此带凭证的实际档位需你用自己账号验证。QQ 音乐 App 里的「看广告免费听」活动主要在手机端 / 广告联盟完成，本工具目前**没有**自动完成 QQ 广告任务或领取 QQ 免费听时长的按钮；如果同一 QQ 账号已在手机端领到权益，可登录本工具尝试按该账号权益取流，不保证所有曲目 / 档位可用。不提供数字专辑代购或绕过付费。
 
+## 网易云 VIP 解锁：原理、实测与边界
+
+它不是改客户端界面或伪造会员标记。流程是：网易云播放接口只返回试听 / 空地址 / 低档位 → 本地 `unblock_helper` 用 [UnblockNeteaseMusic](https://github.com/UnblockNeteaseMusic/server) 匹配其他平台同曲 → Python 下载候选音源 → 校验文件头与真实时长 → 用网易云的元数据、封面、歌词落盘。
+
+- **纯试听阻断**：实测陈奕迅《孤勇者》（`fee=1`）网易云只返回 470KB 试听；解锁匹配到咪咕完整源，下载成片 **256.00 秒、128 kbps MP3、4.0 MB**，正常写标签和歌词。
+- **低档位升级无损**：实测《起风了》（买辣椒也用券）网易云只给 320k MP3；解锁匹配酷我明文 FLAC，成片 **325.87 秒、48kHz/24bit FLAC、69.9 MB**，真实时长与网易云详情一致。
+- **错版防护**：实测《晚安》（颜人中）第三方返回的酷我 FLAC 实际是另一首 233 秒的歌（网易云详情 289 秒），咪咕候选实际 252 秒；两个都被时长校验丢弃，自动回落到网易云自己的 320k 完整文件，不会给错歌套名字。
+- **不支持/会跳过**：酷我加密 `.mflac/.mgg` 不是可播放 FLAC，直接跳过；匹配不到、时长不符、文件头不是音频都会继续下一个候选，全部失败则回落网易云原结果；原结果仍是试听就报错，绝不保存假完整。
+- **质量与范围**：解锁成功时可能是无损 FLAC，也可能只有 128k/320k MP3，取决于第三方平台当时可得的音源；不能保证每首 VIP 都有完整源。只在用户主动勾选时启用（默认开），可在界面一键关闭。
+
 ## 项目结构
 
 ```text
@@ -87,12 +103,14 @@ ShiyunMusicDownloader/
 ├─ ad_rewards.py             调用内置助手领广告时长，不落盘 / 不打印 Cookie
 ├─ netease_api.py            搜索 / 详情 / 歌单 / 播放与下载直链 / 歌词 / 登录 / 链接解析
 ├─ downloader.py             单曲流程：解析 → 流式下载 → 校验 → 试听拦截 → 标签落盘
+├─ unlock_vip.py             网易云 VIP 解锁：调用本地匹配器、下载候选、错版校验
 ├─ qq_music.py               QQ 音乐公开接口：搜索 / 详情 / vkey 取流 / 歌词封面 / 下载
 ├─ lyrics.py                 原文 + 翻译 / 罗马音按时间戳合并成双语堆叠 LRC
 ├─ tagging.py                MP3 / FLAC / M4A 标签与封面
 ├─ ad_reward_helper/         内置的免费听时长助手（第三方 MIT 源码副本，见 THIRD_PARTY_NOTICES.md）
+├─ unblock_helper/           VIP 解锁匹配器（依赖 @unblockneteasemusic/server，LGPL-3.0-only）
 ├─ requirements.txt          Python 依赖
-├─ LICENSE                   本项目 GPL-3.0-or-later（因使用 GPL 的 QQMusicApi）
+├─ LICENSE                   本项目 GPL-3.0-or-later（QQMusicApi GPL / UnblockNeteaseMusic LGPL）
 ├─ THIRD_PARTY_NOTICES.md    第三方组件声明
 └─ README.md
 ```

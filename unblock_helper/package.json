@@ -1,0 +1,9 @@
+{
+  "name": "shiyun-unblock-helper",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local UnblockNeteaseMusic matcher for Shiyun Music Downloader",
+  "dependencies": {
+    "@unblockneteasemusic/server": "0.30.0"
+  }
+}

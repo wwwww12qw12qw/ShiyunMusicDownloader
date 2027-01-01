@@ -9,6 +9,13 @@
 - GPL-3.0-or-later，用于 QQ 音乐扫码登录、凭证轮询与带账号权益的取流签名。
 - 本项目选择 GPL-3.0-or-later 作为整体许可证以保持兼容；不再以 MIT 单独分发包含该依赖的组合版本。
 
+## UnblockNeteaseMusic / @unblockneteasemusic/server
+
+`unblock_helper/` 通过 npm 安装的运行时依赖：[UnblockNeteaseMusic/server](https://github.com/UnblockNeteaseMusic/server) v0.30.0。
+
+- LGPL-3.0-only，用于网易云 VIP / 试听歌曲的多平台音源匹配。
+- 本仓库不包含其 `node_modules`；由 `npm install` 获取。项目整体 GPL-3.0-or-later 与其兼容。
+
 ## ad_reward_helper
 
 `ad_reward_helper/` 是 [Hareovo/netease-music-free-listen](https://github.com/Hareovo/netease-music-free-listen)

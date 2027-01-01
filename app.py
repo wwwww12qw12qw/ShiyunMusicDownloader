@@ -284,14 +284,21 @@ class App:
         tk.Frame(orow2, bg=CARD, width=96, height=1).pack(side="left")
         saved_meta = cfg.get("embed_meta", True)
         saved_lrc = cfg.get("save_lrc", True)
+        saved_unlock = cfg.get("unlock_vip", True)
         self.meta_var = tk.BooleanVar(value=bool(saved_meta) if isinstance(saved_meta, bool) else True)
         self.lrc_var = tk.BooleanVar(value=bool(saved_lrc) if isinstance(saved_lrc, bool) else True)
+        self.unlock_var = tk.BooleanVar(value=bool(saved_unlock) if isinstance(saved_unlock, bool) else True)
         tk.Checkbutton(orow2, text="写入标签（标题 / 歌手 / 专辑 / 封面 / 歌词）", variable=self.meta_var,
                        command=self._save_settings, onvalue=True, offvalue=False, indicatoron=False,
                        bg="#F1F5FB", fg="#4C627D", selectcolor="#DCEAFF", activebackground="#E6EEF8",
                        activeforeground=INK, font=(FONT, 9), relief="flat", bd=0, highlightthickness=0,
                        padx=10, pady=4, cursor="hand2").pack(side="left")
         tk.Checkbutton(orow2, text="同时保存 .lrc 歌词文件", variable=self.lrc_var,
+                       command=self._save_settings, onvalue=True, offvalue=False, indicatoron=False,
+                       bg="#F1F5FB", fg="#4C627D", selectcolor="#DCEAFF", activebackground="#E6EEF8",
+                       activeforeground=INK, font=(FONT, 9), relief="flat", bd=0, highlightthickness=0,
+                       padx=10, pady=4, cursor="hand2").pack(side="left", padx=(10, 0))
+        tk.Checkbutton(orow2, text="VIP 解锁（第三方音源）", variable=self.unlock_var,
                        command=self._save_settings, onvalue=True, offvalue=False, indicatoron=False,
                        bg="#F1F5FB", fg="#4C627D", selectcolor="#DCEAFF", activebackground="#E6EEF8",
                        activeforeground=INK, font=(FONT, 9), relief="flat", bd=0, highlightthickness=0,
@@ -472,6 +479,7 @@ class App:
                 cfg["outdir"] = outdir
             cfg["embed_meta"] = bool(self.meta_var.get())
             cfg["save_lrc"] = bool(self.lrc_var.get())
+            cfg["unlock_vip"] = bool(self.unlock_var.get())
             cfg["source"] = "qq" if self.source_var.get() == "QQ 音乐" else "netease"
             save_config(cfg)
             self._saved_settings = cfg
@@ -1173,7 +1181,8 @@ class App:
             self.row_state[iid] = "queued"
             self.tree.set(iid, "status", "排队中…")
             self.tasks.put({"iid": iid, "song": dict(self.songs[iid]), "level": level,
-                            "outdir": outdir, "embed": embed, "save_lrc": save_lrc})
+                            "outdir": outdir, "embed": embed, "save_lrc": save_lrc,
+                            "unlock": bool(self.unlock_var.get())})
             added += 1
         if added:
             self.queue_var.set("已加入 %d 首，队列共 %d 首" % (added, self.tasks.qsize()))
@@ -1205,7 +1214,8 @@ class App:
                 else:
                     res = download_song(self.client, song, task["level"], task["outdir"],
                                         embed=task["embed"], save_lrc=task["save_lrc"],
-                                        progress=progress, log=log, cancel_event=self.cancel_event)
+                                        progress=progress, log=log, cancel_event=self.cancel_event,
+                                        allow_unlock=task.get("unlock", True))
                 summary = "完成 · %s · %s %s" % (LEVEL_DESC.get(res["level"], res["level"]),
                                                 res["format"].upper(), _fmt_size(res["size"]))
                 # 如果实际音质低于请求音质，在日志里说明

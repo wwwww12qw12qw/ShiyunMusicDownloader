@@ -4,9 +4,10 @@ import os
 import re
 import time
 
-from netease_api import LEVEL_DESC, NeteaseError
+from netease_api import LEVEL_DESC, LEVEL_WEIGHT, NeteaseError
 from tagging import detect_audio_format, embed_metadata
 from lyrics import merge_bilingual_lyrics
+from unlock_vip import resolve_candidates, download_candidate, UnlockError
 
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -44,8 +45,18 @@ def _fmt_size(n):
     return "%d B" % int(n)
 
 
+def _level_from_br(br):
+    if br >= 999000:
+        return "lossless"
+    if br >= 320000:
+        return "exhigh"
+    if br >= 192000:
+        return "higher"
+    return "standard"
+
+
 def download_song(api, song, level, outdir, embed=True, save_lrc=True, progress=None, log=None,
-                  cancel_event=None):
+                  cancel_event=None, allow_unlock=True):
     """
     下载一首歌。progress(loaded, total)；log(str)。
     返回 dict(path,lrc_path,format,level,size,warnings,title,artist)。
@@ -66,32 +77,130 @@ def download_song(api, song, level, outdir, embed=True, save_lrc=True, progress=
     artist = song.get("artist") or "未知歌手"
     album = song.get("album") or ""
 
-    log("解析下载地址：%s - %s（目标音质：%s）" % (artist, title, LEVEL_DESC.get(level, level)))
-    info = api.get_audio_url(song, level)
-    url = info["url"]
-    api_level = info.get("level") or level
-    log("  实际返回音质：%s，类型：%s，大小：%s" % (LEVEL_DESC.get(api_level, api_level),
-                                                (info.get("type") or "").upper(), _fmt_size(info.get("size"))))
-    # 网易云对无权益账号的 VIP/付费歌曲会返回 30 秒试听片段：freeTrialInfo={start:0,end:30}
-    # 这种片段不能当完整歌曲保存，直接明确报错，避免下出一个 30 秒的假“完整文件”。
-    trial = info.get("trial")
-    if trial:
-        try:
-            secs = int(round((int(trial.get("end") or 0) - int(trial.get("start") or 0))))
-        except Exception:
-            secs = 30
-        if secs <= 0:
-            secs = 30
-        msg = ("VIP/版权限制：当前账号只能拿到 %d 秒试听片段（不是完整歌曲）。"
-               "需要登录有黑胶 VIP/SVIP 权益的账号" % secs)
-        log("  " + msg + "；已停止，不保存试听片段。")
-        raise NeteaseError(msg)
-
     base = sanitize_filename("%s - %s" % (artist, title))
     part_path = os.path.join(outdir, ".ncm_dl_%d_%d.part" % (os.getpid(), int(time.time() * 1000) % 100000000))
     try:
-        log("开始下载：%s" % title)
-        api.download_to(url, part_path, progress=progress, cancel_event=cancel_event)
+        log("解析下载地址：%s - %s（目标音质：%s）" % (artist, title, LEVEL_DESC.get(level, level)))
+        official_info = None
+        official_error = None
+        try:
+            official_info = api.get_audio_url(song, level)
+            api_level = official_info.get("level") or level
+            log("  网易云实际返回音质：%s，类型：%s，大小：%s" % (
+                LEVEL_DESC.get(api_level, api_level),
+                (official_info.get("type") or "").upper(), _fmt_size(official_info.get("size"))))
+        except Exception as e:
+            official_error = e
+            log("  网易云取地址失败：%s" % (str(e) or e.__class__.__name__))
+
+        trial = official_info.get("trial") if official_info else None
+        requested_weight = int(LEVEL_WEIGHT.get(level, 0))
+        actual_weight = int(LEVEL_WEIGHT.get((official_info or {}).get("level") or "", 0))
+        need_unlock = False
+        unlock_reason = ""
+        if allow_unlock:
+            if official_info is None:
+                need_unlock = True
+                unlock_reason = "网易云未返回可用播放地址"
+            elif trial:
+                need_unlock = True
+                unlock_reason = "网易云仅返回试听片段"
+            elif song.get("fee") and requested_weight >= 3 and actual_weight < requested_weight:
+                need_unlock = True
+                unlock_reason = "网易云实际音质低于请求档位"
+
+        unlock_info = None
+        unlock_attempted = False
+        unlock_last_error = ""
+        if need_unlock:
+            unlock_attempted = True
+            log("  %s，启用 VIP 解锁：本地多平台音源匹配……" % unlock_reason)
+            try:
+                candidates = resolve_candidates(song["id"])
+            except Exception as e:
+                candidates = []
+                unlock_last_error = str(e) or e.__class__.__name__
+                log("  VIP 解锁未命中：%s" % unlock_last_error)
+            for cand in candidates:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                source_name = str(cand.get("source") or "unknown").upper()
+                log("  VIP 解锁候选：%s（标称 %s）" % (
+                    source_name, LEVEL_DESC.get(_level_from_br(cand.get("br") or 0), "未知")))
+                try:
+                    download_candidate(cand, part_path, progress=progress, cancel_event=cancel_event)
+                    fmt = detect_audio_format(part_path)
+                    if fmt not in ("mp3", "flac", "m4a", "ogg", "wav"):
+                        raise UnlockError("返回的是未知/加密格式，已丢弃")
+                    # 音源平台偶尔会把同名/错版歌匹配进来：用真实文件时长和网易云详情交叉校验，
+                    # 偏差超过 5 秒或 3% 就丢弃，避免把别的歌套上本曲标签保存。
+                    expected_ms = int(song.get("duration") or 0)
+                    if expected_ms > 0:
+                        try:
+                            import mutagen
+                            mf = mutagen.File(part_path)
+                            actual_ms = int(mf.info.length * 1000)
+                        except Exception:
+                            actual_ms = 0
+                        if actual_ms > 0:
+                            tolerance = max(5000, int(expected_ms * 0.03))
+                            if abs(actual_ms - expected_ms) > tolerance:
+                                raise UnlockError("时长不符（实际 %.0f 秒 / 网易云 %.0f 秒），疑似错版，已丢弃" % (
+                                    actual_ms / 1000.0, expected_ms / 1000.0))
+                    br_val = int(cand.get("br") or 0)
+                    if fmt == "flac":
+                        br_val = max(br_val, 999000)
+                    elif fmt == "mp3" and br_val <= 0:
+                        br_val = 128000
+                    cand_level = _level_from_br(br_val) if fmt != "flac" else "lossless"
+                    unlock_info = {
+                        "url": cand.get("url"), "type": fmt, "level": cand_level, "br": br_val,
+                        "size": os.path.getsize(part_path), "source": "unlock:" + source_name,
+                        "unlock_source": source_name,
+                    }
+                    log("  VIP 解锁成功：来源 %s，实际音质 %s，类型 %s，大小 %s" % (
+                        source_name, LEVEL_DESC.get(cand_level, cand_level), fmt.upper(),
+                        _fmt_size(unlock_info["size"])))
+                    break
+                except Exception as e:
+                    unlock_last_error = str(e) or e.__class__.__name__
+                    log("    候选不可用：%s" % unlock_last_error)
+                    try:
+                        if os.path.exists(part_path):
+                            os.remove(part_path)
+                    except OSError:
+                        pass
+
+        if unlock_info is not None:
+            info = unlock_info
+            api_level = info.get("level") or level
+        else:
+            if official_info is None:
+                detail = ("VIP 解锁也没有找到可用完整音源" +
+                          (("（" + unlock_last_error + "）") if unlock_last_error else ""))
+                raise NeteaseError("网易云取地址失败：%s；%s" % (
+                    str(official_error or "没有可用地址"), detail))
+            info = official_info
+            api_level = info.get("level") or level
+            # 网易云对无权益账号的 VIP/付费歌曲会返回 30 秒试听片段：
+            # freeTrialInfo={start:0,end:30}。解锁失败时绝不能把试听保存成完整歌曲。
+            if trial:
+                try:
+                    secs = int(round((int(trial.get("end") or 0) - int(trial.get("start") or 0))))
+                except Exception:
+                    secs = 30
+                if secs <= 0:
+                    secs = 30
+                extra = ("；VIP 解锁也没有找到可用完整音源" +
+                         (("（" + unlock_last_error + "）") if unlock_last_error else "")) if unlock_attempted else ""
+                msg = ("VIP/版权限制：当前账号只能拿到 %d 秒试听片段（不是完整歌曲）%s。" % (secs, extra))
+                log("  " + msg + "；已停止，不保存试听片段。")
+                raise NeteaseError(msg)
+            log("  使用网易云原始音源下载")
+
+        if unlock_info is None:
+            log("开始下载：%s" % title)
+            api.download_to(info["url"], part_path, progress=progress, cancel_event=cancel_event)
 
         fmt = detect_audio_format(part_path)
         if fmt == "unknown":
