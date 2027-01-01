@@ -116,7 +116,7 @@ def download_song(api, song, level, outdir, embed=True, save_lrc=True, progress=
             unlock_attempted = True
             log("  %s，启用 VIP 解锁：本地多平台音源匹配……" % unlock_reason)
             try:
-                candidates = resolve_candidates(song["id"])
+                candidates = resolve_candidates(song["id"], level)
             except Exception as e:
                 candidates = []
                 unlock_last_error = str(e) or e.__class__.__name__

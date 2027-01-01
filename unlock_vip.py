@@ -9,6 +9,7 @@ unblock_helper（UnblockNeteaseMusic，LGPL-3.0-only）在酷我/JOOX/咪咕/QQ/
 import html
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -21,21 +22,79 @@ class UnlockError(RuntimeError):
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+MIRROR_API = "https://api.qijieya.cn/meting/"
 
 
 def helper_dir():
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "unblock_helper")
 
 
-def resolve_candidates(song_id, timeout=100):
+def resolve_mirror_candidate(song_id, level="lossless"):
+    """优先问 Meting 公共镜像；成功时它 302 到网易云官方 CDN 的原始 FLAC/MP3。
+
+    这不是会员账号授权，而是镜像维护者自己的可用凭证；优点是无损文件来自官方 CDN，
+    质量通常高于第三方平台翻录/转码源。镜像按歌而异，拿不到就返回空列表走后续兜底。
+    """
+    from netease_api import LEVEL_WEIGHT
+    w = int(LEVEL_WEIGHT.get(level, 0))
+    br = 999 if w >= 4 else (320 if w >= 3 else 128)
+    params = {"server": "netease", "type": "url", "id": str(int(song_id)), "br": br}
+    try:
+        r = requests.get(MIRROR_API, params=params, headers={"User-Agent": UA},
+                         stream=True, timeout=(8, 25), allow_redirects=True)
+        try:
+            if r.status_code != 200:
+                return []
+            final_url = r.url or ""
+            size = int(r.headers.get("Content-Length") or 0)
+            head = next(r.iter_content(128), b"")
+        finally:
+            r.close()
+        if not re.search(r"music\.(?:126\.net|163\.com)", final_url):
+            return []
+        # 小于 1.5MB 可能是 VIP 歌的 30 秒试听（约 481KB），不接收
+        if size and size < 1500 * 1024:
+            return []
+        fmt = ""
+        if head.startswith(b"fLaC"):
+            fmt = "flac"
+        elif head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+            fmt = "mp3"
+        elif len(head) >= 12 and head[4:8] == b"ftyp":
+            fmt = "m4a"
+        if not fmt:
+            return []
+        out_br = 999000 if fmt == "flac" else (320000 if br >= 320 else 128000)
+        return [{"source": "网易云镜像", "url": final_url, "br": out_br, "size": size,
+                 "duration": 0, "format": fmt, "official": True}]
+    except Exception:
+        return []
+
+
+def resolve_candidates(song_id, level="lossless", timeout=100):
     """返回按音质从高到低排序的候选 [{source,url,br,size,duration}]，失败抛 UnlockError。"""
+    from netease_api import LEVEL_WEIGHT
+    requested_weight = int(LEVEL_WEIGHT.get(level, 0))
+    candidates = []
+    mirror = resolve_mirror_candidate(song_id, level)
+    candidates.extend(mirror)
+    # 镜像给到官方 FLAC 时已经是最可靠的高品质来源；否则继续找第三方平台候选
+    mirror_is_flac = bool(mirror and mirror[0].get("format") == "flac")
+    need_platforms = not (mirror_is_flac or (mirror and requested_weight <= 3))
+    if not need_platforms:
+        return candidates
+
     node = shutil.which("node")
     if not node:
+        if candidates:
+            return candidates
         raise UnlockError("未找到 Node.js，无法启动 VIP 解锁匹配器。")
     root = helper_dir()
     script = os.path.join(root, "unblock_match.js")
     pkg = os.path.join(root, "node_modules", "@unblockneteasemusic", "server", "package.json")
     if not os.path.isfile(pkg):
+        if candidates:
+            return candidates
         raise UnlockError("VIP 解锁依赖未安装：请在 unblock_helper 目录执行 npm install --omit=dev --no-audit --no-fund。")
     env = os.environ.copy()
     env["ENABLE_FLAC"] = "true"
@@ -47,8 +106,12 @@ def resolve_candidates(song_id, timeout=100):
     try:
         p = subprocess.run([node, script, str(int(song_id))], timeout=timeout, **kwargs)
     except subprocess.TimeoutExpired:
+        if candidates:
+            return candidates
         raise UnlockError("VIP 解锁音源匹配超时（%d 秒）。" % timeout)
     except Exception as e:
+        if candidates:
+            return candidates
         raise UnlockError("VIP 解锁匹配器启动失败：%s" % (str(e) or e.__class__.__name__))
     for line in (p.stdout or "").splitlines():
         if line.startswith("UNBLOCK_JSON:"):
@@ -65,11 +128,15 @@ def resolve_candidates(song_id, timeout=100):
                             "br": int(c.get("br") or 0), "size": int(c.get("size") or 0),
                             "duration": int(c.get("duration") or 0)})
             if out:
-                return out
+                candidates.extend(out)
+                candidates.sort(key=lambda c: -int(c.get("br") or 0))
+                return candidates
     err = ""
     for line in (p.stderr or "").splitlines():
         if "UNBLOCK_ERROR" in line:
             err = line.split("UNBLOCK_ERROR:", 1)[-1].strip()
+    if candidates:
+        return candidates
     raise UnlockError("VIP 解锁匹配器没有找到可用的完整音源%s。" % (("：" + err) if err else ""))
 
 
