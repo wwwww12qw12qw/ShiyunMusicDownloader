@@ -23,6 +23,7 @@ class UnlockError(RuntimeError):
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 MIRROR_API = "https://api.qijieya.cn/meting/"
+BYFUNS_API = "https://api.byfuns.top/1/"
 
 
 def helper_dir():
@@ -71,12 +72,64 @@ def resolve_mirror_candidate(song_id, level="lossless"):
         return []
 
 
+def resolve_byfuns_candidate(song_id, level="lossless"):
+    """按网易云原始档位精确取官方 CDN 直链（支持到 Hi-Res）；失败返回空列表。"""
+    from netease_api import LEVEL_WEIGHT
+    w = int(LEVEL_WEIGHT.get(level, 0))
+    if w >= 5:
+        lv = "hires"
+    elif w == 4:
+        lv = "lossless"
+    elif w == 3:
+        lv = "exhigh"
+    elif w == 2:
+        lv = "higher"
+    else:
+        lv = "standard"
+    try:
+        r = requests.get(BYFUNS_API, params={"id": str(int(song_id)), "level": lv},
+                         headers={"User-Agent": UA}, timeout=(7, 20))
+        url = (r.text or "").strip()
+        if r.status_code != 200 or not url.startswith(("http://", "https://")):
+            return []
+        with requests.get(url, headers={"User-Agent": UA, "Range": "bytes=0-127"},
+                          stream=True, timeout=(7, 25)) as rr:
+            if rr.status_code not in (200, 206):
+                return []
+            final_url = rr.url or url
+            size = 0
+            cr = rr.headers.get("Content-Range") or ""
+            if "/" in cr:
+                try:
+                    size = int(cr.rsplit("/", 1)[-1])
+                except Exception:
+                    size = 0
+            if not size:
+                size = int(rr.headers.get("Content-Length") or 0)
+            head = next(rr.iter_content(128), b"")
+        if size and size < 1500 * 1024:
+            return []
+        fmt = "flac" if head.startswith(b"fLaC") else (
+            "mp3" if head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0) else
+            ("m4a" if len(head) >= 12 and head[4:8] == b"ftyp" else ""))
+        if not fmt:
+            return []
+        br_map = {"standard": 128000, "higher": 192000, "exhigh": 320000,
+                  "lossless": 999000, "hires": 1600000}
+        return [{"source": "网易云官方", "url": final_url, "br": br_map[lv], "level": lv,
+                 "size": size, "duration": 0, "format": fmt, "official": True}]
+    except Exception:
+        return []
+
+
 def resolve_candidates(song_id, level="lossless", timeout=100):
     """返回按音质从高到低排序的候选 [{source,url,br,size,duration}]，失败抛 UnlockError。"""
     from netease_api import LEVEL_WEIGHT
     requested_weight = int(LEVEL_WEIGHT.get(level, 0))
     candidates = []
-    mirror = resolve_mirror_candidate(song_id, level)
+    mirror = resolve_byfuns_candidate(song_id, level)
+    if not mirror:
+        mirror = resolve_mirror_candidate(song_id, level)
     candidates.extend(mirror)
     # 镜像给到官方 FLAC 时已经是最可靠的高品质来源；否则继续找第三方平台候选
     mirror_is_flac = bool(mirror and mirror[0].get("format") == "flac")

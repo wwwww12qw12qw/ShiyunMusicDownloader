@@ -125,8 +125,9 @@ def download_song(api, song, level, outdir, embed=True, save_lrc=True, progress=
                 if cancel_event is not None and cancel_event.is_set():
                     break
                 source_name = str(cand.get("source") or "unknown").upper()
+                pre_level = cand.get("level") or _level_from_br(cand.get("br") or 0)
                 log("  VIP 解锁候选：%s（标称 %s）" % (
-                    source_name, LEVEL_DESC.get(_level_from_br(cand.get("br") or 0), "未知")))
+                    source_name, LEVEL_DESC.get(pre_level, "未知")))
                 try:
                     download_candidate(cand, part_path, progress=progress, cancel_event=cancel_event)
                     fmt = detect_audio_format(part_path)
@@ -135,6 +136,7 @@ def download_song(api, song, level, outdir, embed=True, save_lrc=True, progress=
                     # 音源平台偶尔会把同名/错版歌匹配进来：用真实文件时长和网易云详情交叉校验，
                     # 偏差超过 5 秒或 3% 就丢弃，避免把别的歌套上本曲标签保存。
                     expected_ms = int(song.get("duration") or 0)
+                    mf = None
                     if expected_ms > 0:
                         try:
                             import mutagen
@@ -148,11 +150,23 @@ def download_song(api, song, level, outdir, embed=True, save_lrc=True, progress=
                                 raise UnlockError("时长不符（实际 %.0f 秒 / 网易云 %.0f 秒），疑似错版，已丢弃" % (
                                     actual_ms / 1000.0, expected_ms / 1000.0))
                     br_val = int(cand.get("br") or 0)
+                    cand_level = cand.get("level")
                     if fmt == "flac":
                         br_val = max(br_val, 999000)
+                        try:
+                            bits = int(getattr(mf.info, "bits_per_sample", 0) or 0) if mf else 0
+                            sr = int(getattr(mf.info, "sample_rate", 0) or 0) if mf else 0
+                        except Exception:
+                            bits, sr = 0, 0
+                        if bits > 16 or sr > 48000:
+                            cand_level = "hires"
+                            br_val = max(br_val, 1600000)
+                        elif cand_level not in ("lossless", "hires"):
+                            cand_level = "lossless"
                     elif fmt == "mp3" and br_val <= 0:
                         br_val = 128000
-                    cand_level = _level_from_br(br_val) if fmt != "flac" else "lossless"
+                    if not cand_level:
+                        cand_level = _level_from_br(br_val)
                     unlock_info = {
                         "url": cand.get("url"), "type": fmt, "level": cand_level, "br": br_val,
                         "size": os.path.getsize(part_path), "source": "unlock:" + source_name,
